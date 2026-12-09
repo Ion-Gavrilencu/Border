@@ -504,3 +504,121 @@
 
 .ptuv .ptuv-assignment-reference {font-size:12px;color:#52627a;font-weight:600;display:block;margin:5px 0 8px;overflow-wrap:anywhere;}
 .ptuv .ptuv-card-main {min-width:0;}
+
+/* Stage 2: personal assignments only. Result view retains existing styles. */
+.ptuv.ptuv-assigned {padding:20px 0 28px; background:transparent; color:#172b46;}
+.ptuv-assigned .ptuv-hero {display:grid; gap:16px; padding:0; background:none; border:0; box-shadow:none; margin:0 0 20px;}
+.ptuv-assigned .ptuv-hero h2 {font-size:24px; margin:0 0 4px;}
+.ptuv-assigned .ptuv-hero p {font-size:14px; color:#52627a;}
+.ptuv-assigned .ptuv-hero-stats {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; width:100%; margin:0;}
+.ptuv-assigned .ptuv-hero-stat {display:grid; grid-template-columns:38px minmax(0,1fr); gap:3px 10px; text-align:left; min-width:0; padding:16px; border:1px solid #dce4ee; border-radius:12px; background:#fff;}
+.ptuv-assigned .ptuv-hero-stat .ptuv-small-icon {width:38px;height:38px;border-radius:10px; background:#edf3ff;color:#2456ca;}
+.ptuv-assigned .ptuv-hero-stat .green {background:#e7f5ed;color:#167046;}
+.ptuv-assigned .ptuv-hero-stat strong {font-size:26px;}
+.ptuv-assigned .ptuv-hero-stat small {font-size:12px; line-height:1.35; overflow-wrap:anywhere;}
+.ptuv-assigned .ptuv-controls {gap:10px; margin:0 0 16px;}
+.ptuv-assigned .ptuv-search,.ptuv-assigned .ptuv-filter {min-height:46px; border-radius:10px;border-color:#dce4ee;}
+.ptuv-assigned .ptuv-list-heading {display:flex;align-items:center;justify-content:space-between;gap:8px; margin:0 0 12px;flex-wrap:wrap;}
+.ptuv-assigned .ptuv-list-heading h3 {font-size:16px;margin:0;}
+.ptuv-assigned .ptuv-list-heading span {font-size:12px;color:#52627a;}
+.ptuv-assigned .ptuv-cards {gap:10px;}
+.ptuv-assigned .ptuv-card {display:grid; grid-template-columns:40px minmax(0,1fr) auto minmax(145px,auto); gap:12px; padding:16px; border:1px solid #dce4ee; border-radius:12px; background:#fff; box-shadow:none; align-items:center;}
+.ptuv-assigned .ptuv-card:hover {transform:none;box-shadow:0 3px 12px #162b450a;}
+.ptuv-assigned .ptuv-card.ptuv-pending,.ptuv-assigned .ptuv-card.ptuv-progress {border-left:3px solid #2456ca;}
+.ptuv-assigned .ptuv-card-icon {width:40px;height:40px;border-radius:10px;background:#edf3ff;color:#2456ca;align-self:start;}
+.ptuv-assigned .ptuv-card-main h3 {font-size:16px; margin:0 0 8px;}
+.ptuv-assigned .ptuv-chips {gap:6px 14px;}
+.ptuv-assigned .ptuv-chips span {padding:0;background:transparent;border-radius:0;font-size:12px;font-weight:500; color:#52627a; line-height:1.5; min-width:0;overflow-wrap:anywhere;}
+.ptuv-assigned .ptuv-chips svg {flex-shrink:0;}
+.ptuv-assigned .ptuv-status {margin:0;justify-self:start;font-size:12px;padding:7px 10px;white-space:normal;}
+.ptuv-assigned .ptuv-status-pending {background:#edf3ff;color:#2456ca;}
+.ptuv-assigned .ptuv-status-waiting,.ptuv-assigned .ptuv-status-scheduled {background:#fff4df;color:#87530d;}
+.ptuv-assigned .ptuv-card-actions {display:flex;flex-direction:column;align-items:stretch;max-width:220px;width:100%;margin:0;gap:6px;}
+.ptuv-assigned .ptuv-btn {min-height:44px;border-radius:9px;font-size:13px;font-weight:650;white-space:normal;}
+.ptuv-assigned .ptuv-btn-primary {background:#2456ca;border-color:#2456ca;box-shadow:none;color:#fff;}
+.ptuv-assigned .ptuv-unavailable {text-align:center;line-height:1.4;}
+.ptuv-assigned .ptuv-assignment-details {margin-top:8px;font-size:12px;color:#52627a;}
+.ptuv-assigned .ptuv-assignment-details summary {cursor:pointer;width:fit-content;color:#2456ca;}
+.ptuv-assigned .ptuv-assignment-details div {display:flex;gap:8px 14px;flex-wrap:wrap;margin-top:6px;}
+.ptuv-assigned .ptuv-pagination {display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;margin-top:16px;font-size:13px;color:#52627a;}
+.ptuv-assigned .ptuv-pagination button {min-height:44px;padding:8px 12px;border:1px solid #dce4ee;background:#fff;color:#2456ca;border-radius:8px;cursor:pointer;}
+.ptuv-assigned .ptuv-pagination button:disabled {opacity:.45;cursor:default;}
+@media(max-width:950px){
+ .ptuv-assigned .ptuv-hero-stats {grid-template-columns:repeat(2,minmax(0,1fr));}
+ .ptuv-assigned .ptuv-card {grid-template-columns:40px minmax(0,1fr) auto;}
+ .ptuv-assigned .ptuv-card-actions {grid-column:2/-1;max-width:none;flex-direction:row;flex-wrap:wrap;justify-content:flex-start;}
+}
+@media(max-width:600px){
+ .ptuv.ptuv-assigned {padding:14px 0 24px;}
+ .ptuv-assigned .ptuv-hero h2 {font-size:21px;}
+ .ptuv-assigned .ptuv-hero-stats {gap:8px;}
+ .ptuv-assigned .ptuv-hero-stat {padding:11px;grid-template-columns:30px minmax(0,1fr);gap:3px 7px;}
+ .ptuv-assigned .ptuv-hero-stat .ptuv-small-icon {width:30px;height:30px;}
+ .ptuv-assigned .ptuv-hero-stat strong {font-size:23px;}
+ .ptuv-assigned .ptuv-hero-stat small {font-size:12px;}
+ .ptuv-assigned .ptuv-card {grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:14px;}
+ .ptuv-assigned .ptuv-card-icon {display:none;}
+ .ptuv-assigned .ptuv-card-main {grid-column:1/-1;}
+ .ptuv-assigned .ptuv-status {grid-column:1/-1;}
+ .ptuv-assigned .ptuv-card-actions {grid-column:1/-1;flex-direction:column;}
+ .ptuv-assigned .ptuv-card-actions .ptuv-btn {width:100%;}
+ .ptuv-assigned .ptuv-chips {display:grid;grid-template-columns:minmax(0,1fr);}
+ .ptuv-assigned .ptuv-search input,.ptuv-assigned .ptuv-filter select {font-size:16px;}
+ .ptuv-assigned .ptuv-pagination {justify-content:space-between;gap:6px;font-size:12px;}
+}
+
+/* Stage 3 — personal results, isolated from assigned tests. */
+.ptuv.ptuv-results {padding:20px 0 28px;background:transparent;color:#172b46;}
+.ptuv-results .ptuv-results-heading {margin-bottom:16px;}
+.ptuv-results-heading h2 {font-size:24px;margin:0 0 4px;}
+.ptuv-results-heading p {font-size:14px;color:#52627a;margin:0;}
+.ptuv-results .ptuv-stats {gap:12px;margin-bottom:20px;grid-template-columns:repeat(4,minmax(0,1fr));}
+.ptuv-results .ptuv-stat {padding:16px;gap:10px;border-radius:12px;background:#fff;box-shadow:none;align-items:center;}
+.ptuv-results .ptuv-small-icon {width:38px;height:38px;border-radius:10px;background:#edf3ff;color:#2456ca;}
+.ptuv-results .ptuv-stat strong {font-size:clamp(18px,2vw,26px);line-height:1.2;overflow-wrap:anywhere;}
+.ptuv-results .ptuv-stat span:last-child {font-size:12px;line-height:1.4;color:#52627a;font-weight:500;}
+.ptuv-results .ptuv-controls {gap:10px;margin-bottom:16px;}
+.ptuv-results .ptuv-search,.ptuv-results .ptuv-filter {min-height:46px;border-radius:10px;border-color:#dce4ee;}
+.ptuv-results .ptuv-list-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
+.ptuv-results .ptuv-list-heading h3 {font-size:16px;margin:0;}
+.ptuv-results .ptuv-list-heading span {font-size:12px;color:#52627a;}
+.ptuv-results .ptuv-cards {gap:10px;}
+.ptuv-results .ptuv-card {display:grid;grid-template-columns:minmax(0,1fr) minmax(105px,auto) minmax(86px,auto) minmax(140px,auto);align-items:center;gap:14px;padding:15px 16px;border:1px solid #dce4ee;border-radius:12px;background:#fff;box-shadow:none;}
+.ptuv-results .ptuv-card:hover {transform:none;box-shadow:none;}
+.ptuv-results .ptuv-card-icon {display:none;}
+.ptuv-results .ptuv-card-main h3 {font-size:16px;margin:0 0 6px;}
+.ptuv-results .ptuv-chips span {background:none;padding:0;font-size:12px;color:#52627a;white-space:normal;}
+.ptuv-results .ptuv-status {margin:0;justify-self:start;white-space:normal;font-size:12px;line-height:1.4;}
+.ptuv-results .ptuv-grade {margin:0;padding:0 0 0 12px;min-width:0;border-left:1px solid #dce4ee;}
+.ptuv-results .ptuv-grade strong {font-size:23px;line-height:1.2;overflow-wrap:anywhere;}
+.ptuv-results .ptuv-card-actions {margin:0;max-width:none;width:100%;}
+.ptuv-results .ptuv-btn {min-height:44px;border-radius:9px;font-size:13px;white-space:normal;width:100%;}
+.ptuv-results .ptuv-assignment-details {margin-top:6px;font-size:12px;color:#52627a;}
+.ptuv-results .ptuv-assignment-details summary {cursor:pointer;color:#2456ca;width:fit-content;}
+.ptuv-results .ptuv-assignment-details div {display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:6px;}
+.ptuv-results .ptuv-pagination {display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;margin-top:16px;font-size:13px;color:#52627a;}
+.ptuv-results .ptuv-pagination button {min-height:44px;padding:8px 12px;border:1px solid #dce4ee;background:#fff;color:#2456ca;border-radius:8px;cursor:pointer;}
+.ptuv-results .ptuv-pagination button:disabled {opacity:.45;cursor:default;}
+@media(max-width:950px){
+ .ptuv-results .ptuv-stats {grid-template-columns:repeat(2,minmax(0,1fr));}
+ .ptuv-results .ptuv-card {grid-template-columns:minmax(0,1fr) auto auto;}
+ .ptuv-results .ptuv-card-actions {grid-column:1/-1;justify-content:flex-end;}
+ .ptuv-results .ptuv-btn {width:auto;}
+}
+@media(max-width:600px){
+ .ptuv.ptuv-results {padding:14px 0 24px;}
+ .ptuv-results-heading h2 {font-size:21px;}
+ .ptuv-results .ptuv-stats {gap:8px;}
+ .ptuv-results .ptuv-stat {padding:11px;gap:7px;align-items:flex-start;}
+ .ptuv-results .ptuv-small-icon {width:30px;height:30px;}
+ .ptuv-results .ptuv-small-icon svg {width:18px;height:18px;}
+ .ptuv-results .ptuv-stat strong {font-size:20px;}
+ .ptuv-results .ptuv-controls {display:grid;grid-template-columns:minmax(0,1fr);}
+ .ptuv-results .ptuv-filter {min-width:0;}
+ .ptuv-results .ptuv-card {grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:14px;}
+ .ptuv-results .ptuv-card-main {grid-column:1/-1;}
+ .ptuv-results .ptuv-grade {justify-self:end;text-align:right;}
+ .ptuv-results .ptuv-card-actions {grid-column:1/-1;}
+ .ptuv-results .ptuv-btn {width:100%;}
+ .ptuv-results .ptuv-pagination {justify-content:space-between;gap:6px;font-size:12px;}
+}

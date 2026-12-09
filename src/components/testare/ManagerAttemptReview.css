@@ -1,0 +1,4 @@
+.bmr-page { min-width:0; width:100%; }
+.bmr-page .bmr-manual { display:grid; gap:12px; margin-top:16px; padding:16px; border:1px solid #e6d2a3; border-radius:12px; background:#fffbef; }
+.bmr-page .bmr-manual input,.bmr-page .bmr-manual textarea { width:100%; box-sizing:border-box; }
+.bmr-page .st-review-bottom button:disabled { opacity:.55; cursor:not-allowed; }

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Users,
   Layers3,
@@ -7,19 +7,15 @@ import {
   Search,
   Eye,
   Play,
-  ChevronLeft,
-  ChevronRight,
-  Plus,
   Zap,
-  BarChart3,
   Bell,
   RefreshCw,
   ArrowRight,
   Clock3,
-  Activity,
   RotateCcw,
   ShieldCheck,
 } from "lucide-react";
+import { TestingStats, TestingPagination } from "./TestingUI";
 import "./Atribuiri.css";
 
 const normalize = (value) => String(value ?? "").toLowerCase();
@@ -31,17 +27,10 @@ const labelType = (item) =>
   ] ||
   item.target_label ||
   "—";
-const initials = (name) =>
-  String(name || "U")
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((x) => x[0])
-    .join("")
-    .toUpperCase();
 const fmt = (value) => {
   if (!value) return "—";
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("ro-RO");
+  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("ro-RO", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 };
 const validityOf = (item) => {
   const from = item.available_from ?? item.starts_at ?? item.start_at;
@@ -79,10 +68,9 @@ export default function Atribuiri({ ctx }) {
   const [testFilter, setTestFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [period, setPeriod] = useState("all");
-  const [quickType, setQuickType] = useState("GROUP");
   const [quickTest, setQuickTest] = useState("");
   const [quickNotice, setQuickNotice] = useState("");
-  const quickSelectRef = useRef(null);
+  const [quickType, setQuickType] = useState("group");
   const rows = Array.isArray(assignmentRows) ? assignmentRows : [];
   const testOptions = useMemo(
     () => [
@@ -173,102 +161,136 @@ export default function Atribuiri({ ctx }) {
       window.location.assign(`/testare/${encodeURIComponent(versionId)}/editare?mod=atribuire`);
     else setQuickNotice("Nu este disponibil ID-ul versiunii pentru atribuire.");
   };
-  const focusQuickAssignment = () => {
-    setQuickNotice("Selectează testul din lista de atribuire rapidă, apoi apasă Continuă.");
-    quickSelectRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    quickSelectRef.current?.focus();
-  };
+  const quickOptions = managed.filter(t => String(t.version_status ?? t.status ?? "").toUpperCase() === "PUBLISHED" && !t.archived_at && !t.is_archived).map(t => ({
+    value: String(t.version_id ?? t.current_version_id ?? ""),
+    label: t.title || t.name || "Test fără titlu",
+  })).filter(t => t.value);
   const startAssignment = () => {
-    setQuickNotice("");
-    if (!canManage) {
-      setQuickNotice("Nu ai permisiunea de a crea atribuiri.");
-      return;
-    }
-    const candidate = managed.find(
-      (t) =>
-        String(t.id) === quickTest ||
-        String(t.version_id) === quickTest ||
-        String(t.current_version_id) === quickTest,
-    );
-    if (candidate && typeof openEditor === "function") {
-      const versionId = candidate.version_id ?? candidate.current_version_id;
-      if (!versionId) {
-        setQuickNotice("Testul selectat nu are ID-ul versiunii publicate.");
-        return;
-      }
-      window.location.assign(`/testare/${encodeURIComponent(versionId)}/editare?mod=atribuire`);
-      return;
-    }
-    setQuickNotice(
-      "Selectează un test administrat pentru a deschide editorul și a configura destinatarii.",
-    );
+    if (!canManage || !quickOptions.some(t => t.value === quickTest)) return;
+    window.location.assign(`/testare/${encodeURIComponent(quickTest)}/editare?mod=atribuire&tip=${encodeURIComponent(quickType)}`);
   };
-  const quickOptions = managed
-    .map((t) => ({
-      value: String(t.version_id ?? t.current_version_id ?? t.id ?? ""),
-      label: t.title || t.name || "Test fără titlu",
-    }))
-    .filter((x) => x.value);
-  const donutTotal = summary.active + summary.scheduled + summary.finished;
-  const activePct = donutTotal ? (summary.active / donutTotal) * 100 : 0;
-  const scheduledPct = donutTotal ? (summary.scheduled / donutTotal) * 100 : 0;
-  const finishedPct = donutTotal ? (summary.finished / donutTotal) * 100 : 0;
   const cards = [
-    { title: "Atribuiri totale", value: summary.total, Icon: Layers3, tone: "blue" },
-    { title: "Atribuiri active", value: summary.active, Icon: Users, tone: "purple" },
-    { title: "Atribuiri programate", value: summary.scheduled, Icon: CalendarDays, tone: "blue" },
-    { title: "Atribuiri finalizate", value: summary.finished, Icon: CheckCircle2, tone: "green" },
+    { label: "Atribuiri totale", value: summary.total, Icon: Layers3, tone: "blue" },
+    { label: "Atribuiri active", value: summary.active, Icon: Users, tone: "blue" },
+    { label: "Atribuiri programate", value: summary.scheduled, Icon: CalendarDays, tone: "blue" },
+    { label: "Atribuiri finalizate", value: summary.finished, Icon: CheckCircle2, tone: "green" },
   ];
   return (
     <section className="pt-assignments-page pt-a4">
       <div className="pt-a4-layout">
-        <main className="pt-a4-main">
-          <div className="pt-a4-stats">
-            {cards.map(({ title, value, Icon, tone }) => (
-              <div className={`pt-a4-stat pt-a4-${tone}`} key={title}>
-                <span className="pt-a4-stat-icon">
-                  <Icon size={27} />
+        <TestingStats items={cards} />
+        <aside className={`pt-a4-side ${!canManage ? "is-single" : ""}`}>
+          {canManage && <section className="pt-a4-side-card">
+            <h3>
+              <Zap size={22} /> Atribuire rapidă
+            </h3>
+            <p>Alege tipul atribuirii și testul. Confirmarea se face în editor.</p>
+            <fieldset className="pt-a4-quick-types">
+              <legend>Tipul atribuirii</legend>
+              {[["group", "Către un grup"], ["individual", "Către utilizatori individuali"], ["all", "Către toți utilizatorii"]].map(([value, label]) => (
+                <label key={value} className={quickType === value ? "is-selected" : ""}>
+                  <input type="radio" name="quick-assign" value={value} checked={quickType === value} onChange={() => setQuickType(value)} />
+                  <Users size={17} aria-hidden="true" /> <span>{label}</span>
+                </label>
+              ))}
+            </fieldset>
+            <select
+              className="pt-a4-quick-select"
+              value={quickTest}
+              onChange={(e) => setQuickTest(e.target.value)}
+              aria-label="Selectează testul pentru atribuire"
+            >
+              <option value="">Selectează testul</option>
+              {quickOptions.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+            <button
+              className="pt-a4-continue"
+              type="button"
+              onClick={startAssignment}
+              disabled={!canManage || !quickOptions.some(t => t.value === quickTest)}
+            >
+              Continuă <ArrowRight size={18} />
+            </button>
+            {!quickOptions.length && <p role="status">Nu există teste publicate disponibile.</p>}
+          </section>}
+          <section className="pt-a4-side-card pt-a4-notification-card">
+            <h3>
+              <Bell size={22} /> Termene și notificări
+            </h3>
+            <p>Urmărește termenele atribuirilor și configurează notificările.</p>
+            <div className="pt-a4-notification-list" aria-live="polite">
+              <div className="pt-a4-notification-row">
+                <span className="pt-a4-notification-icon is-warning">
+                  <Clock3 size={19} />
                 </span>
-                <div className="pt-a4-stat-copy">
-                  <span>{title}</span>
-                  <strong>{value}</strong>
-                </div>
-                <svg className="pt-a4-spark" viewBox="0 0 76 35" aria-hidden="true">
-                  <path
-                    d="M2 29 L15 21 L27 24 L41 11 L52 16 L65 6 L74 3"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
+                <span>
+                  <strong>Expiră în următoarele 24 h</strong>
+                  <small>Destinatari cu teste nefinalizate</small>
+                </span>
+                <b>{assignmentLoading || assignmentError ? "—" : deadlineSummary.soon}</b>
               </div>
-            ))}
-          </div>
+              <div className="pt-a4-notification-row">
+                <span className="pt-a4-notification-icon is-expired">
+                  <CalendarDays size={19} />
+                </span>
+                <span>
+                  <strong>Termen depășit</strong>
+                  <small>Teste nefinalizate cu termen trecut</small>
+                </span>
+                <b>{assignmentLoading || assignmentError ? "—" : deadlineSummary.expired}</b>
+              </div>
+              <div className="pt-a4-notification-row">
+                <span className="pt-a4-notification-icon is-neutral">
+                  <Bell size={19} />
+                </span>
+                <span>
+                  <strong>Livrarea notificărilor</strong>
+                  <small>Starea trimiterii nu este furnizată de API.</small>
+                </span>
+              </div>
+            </div>
+            <p className="pt-a4-notification-note">
+              {assignmentError
+                ? "Datele sunt incomplete. Actualizează lista pentru a reîncerca."
+                : "Contoarele se bazează pe destinatarii încărcați, nu pe numărul notificărilor trimise."}
+            </p>
+            <div className="pt-a4-notification-actions">
+              <button
+                type="button"
+                className="pt-a4-secondary"
+                disabled={!canManage || typeof setTab !== "function"}
+                onClick={() => setTab("settings")}
+              >
+                Deschide setările <ArrowRight size={16} />
+              </button>
+              <button
+                type="button"
+                className="pt-a4-secondary pt-a4-notification-refresh"
+                disabled={assignmentLoading || typeof loadAssignments !== "function"}
+                onClick={() => loadAssignments()}
+              >
+                <RefreshCw size={16} />{" "}
+                {assignmentLoading ? "Se actualizează..." : "Actualizează statusul"}
+              </button>
+            </div>
+          </section>
+        </aside>
+        <main className="pt-a4-main">
+
           <section className="pt-a4-panel">
             <header className="pt-a4-panel-head">
               <div className="pt-a4-title">
-                <span className="pt-a4-title-icon">
-                  <Users size={24} />
-                </span>
                 <div>
-                  <h2>Gestionează atribuiri</h2>
-                  <p>Creează atribuiri noi, modifică sau urmărește progresul testelor atribuite.</p>
+                  <h2>Istoricul atribuirilor</h2>
+                  <p>Consultă destinatarii, termenele și progresul testelor atribuite.</p>
                 </div>
               </div>
-              {canManage && (
-                <button
-                  className="pt-a4-primary"
-                  type="button"
-                  onClick={() => {
-                    focusQuickAssignment();
-                  }}
-                >
-                  <Plus size={19} /> Atribuire nouă
-                </button>
-              )}
             </header>
+            {quickNotice && <p role="status" className="pt-a4-notice">{quickNotice}</p>}
             <div className="pt-a4-filters">
               <label className="pt-a4-search">
                 <Search size={19} />
@@ -473,191 +495,11 @@ export default function Atribuiri({ ctx }) {
                 Afișează {visible.length ? (safePage - 1) * pageSize + 1 : 0} –{" "}
                 {Math.min(safePage * pageSize, filtered.length)} din {filtered.length} destinatari
               </span>
-              <nav aria-label="Paginarea atribuirilor">
-                <button
-                  type="button"
-                  disabled={safePage === 1}
-                  onClick={() => setAssignmentPage(safePage - 1)}
-                  aria-label="Pagina anterioară"
-                >
-                  <ChevronLeft size={18} />
-                </button>
-                {Array.from({ length: pages }, (_, i) => i + 1)
-                  .filter(
-                    (p) => pages <= 6 || p === 1 || p === pages || Math.abs(p - safePage) <= 1,
-                  )
-                  .map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      className={p === safePage ? "selected" : ""}
-                      aria-current={p === safePage ? "page" : undefined}
-                      onClick={() => setAssignmentPage(p)}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                <button
-                  type="button"
-                  disabled={safePage === pages}
-                  onClick={() => setAssignmentPage(safePage + 1)}
-                  aria-label="Pagina următoare"
-                >
-                  <ChevronRight size={18} />
-                </button>
-              </nav>
+              <TestingPagination page={safePage} pages={pages} onChange={setAssignmentPage} label="Paginarea atribuirilor" />
             </footer>
           </section>
         </main>
-        <aside className="pt-a4-side">
-          <section className="pt-a4-side-card">
-            <h3>
-              <Zap size={22} /> Atribuire rapidă
-            </h3>
-            <p>Alege tipul atribuirii, apoi deschide configurarea testului.</p>
-            <div className="pt-a4-quick">
-              {[
-                ["GROUP", "Către un grup"],
-                ["USER", "Către utilizatori individuali"],
-                ["ALL", "Către toți utilizatorii"],
-              ].map(([v, l]) => (
-                <label key={v} className={quickType === v ? "active" : ""}>
-                  <input
-                    type="radio"
-                    name="quick-assign"
-                    checked={quickType === v}
-                    onChange={() => setQuickType(v)}
-                  />
-                  <Users size={19} />
-                  {l}
-                </label>
-              ))}
-            </div>
-            <select
-              ref={quickSelectRef}
-              className="pt-a4-quick-select"
-              value={quickTest}
-              onChange={(e) => setQuickTest(e.target.value)}
-              aria-label="Selectează testul pentru atribuire"
-            >
-              <option value="">Selectează testul</option>
-              {quickOptions.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-            <button
-              className="pt-a4-continue"
-              type="button"
-              onClick={startAssignment}
-              disabled={!canManage || !quickTest}
-            >
-              Continuă <ArrowRight size={18} />
-            </button>
-            {quickNotice && (
-              <p role="status" className="pt-a4-notice">
-                {quickNotice}
-              </p>
-            )}
-          </section>
-          <section className="pt-a4-side-card">
-            <h3>
-              <BarChart3 size={22} /> Distribuția atribuirilor
-            </h3>
-            <div className="pt-a4-distribution">
-              <div
-                className="pt-a4-donut"
-                style={{
-                  "--active": `${activePct}%`,
-                  "--scheduled": `${activePct + scheduledPct}%`,
-                  "--complete": `${activePct + scheduledPct + finishedPct}%`,
-                }}
-              >
-                <div>
-                  <strong>{donutTotal}</strong>
-                  <small>Atribuiri clasificate</small>
-                </div>
-              </div>
-              <div className="pt-a4-legend">
-                <div>
-                  <i className="green" />
-                  Active <strong>{summary.active}</strong>
-                </div>
-                <div>
-                  <i className="blue" />
-                  Programate <strong>{summary.scheduled}</strong>
-                </div>
-                <div>
-                  <i className="gray" />
-                  Finalizate <strong>{summary.finished}</strong>
-                </div>
-              </div>
-            </div>
-            <p className="pt-a4-footnote">Distribuția folosește stările existente în datele API.</p>
-          </section>
-          <section className="pt-a4-side-card pt-a4-notification-card">
-            <h3>
-              <Bell size={22} /> Notificări și status
-            </h3>
-            <p>Urmărește termenele atribuirilor și configurează notificările.</p>
-            <div className="pt-a4-notification-list" aria-live="polite">
-              <div className="pt-a4-notification-row">
-                <span className="pt-a4-notification-icon is-warning">
-                  <Clock3 size={19} />
-                </span>
-                <span>
-                  <strong>Expiră în următoarele 24 h</strong>
-                  <small>Destinatari cu teste nefinalizate</small>
-                </span>
-                <b>{assignmentLoading || assignmentError ? "—" : deadlineSummary.soon}</b>
-              </div>
-              <div className="pt-a4-notification-row">
-                <span className="pt-a4-notification-icon is-expired">
-                  <CalendarDays size={19} />
-                </span>
-                <span>
-                  <strong>Termen depășit</strong>
-                  <small>Teste nefinalizate cu termen trecut</small>
-                </span>
-                <b>{assignmentLoading || assignmentError ? "—" : deadlineSummary.expired}</b>
-              </div>
-              <div className="pt-a4-notification-row">
-                <span className="pt-a4-notification-icon is-neutral">
-                  <Bell size={19} />
-                </span>
-                <span>
-                  <strong>Livrarea notificărilor</strong>
-                  <small>Starea trimiterii nu este furnizată de API.</small>
-                </span>
-              </div>
-            </div>
-            <p className="pt-a4-notification-note">
-              {assignmentError
-                ? "Datele sunt incomplete. Actualizează lista pentru a reîncerca."
-                : "Contoarele se bazează pe destinatarii încărcați, nu pe numărul notificărilor trimise."}
-            </p>
-            <div className="pt-a4-notification-actions">
-              <button
-                type="button"
-                className="pt-a4-secondary"
-                disabled={!canManage || typeof setTab !== "function"}
-                onClick={() => setTab("settings")}
-              >
-                Deschide setările <ArrowRight size={16} />
-              </button>
-              <button
-                type="button"
-                className="pt-a4-secondary pt-a4-notification-refresh"
-                disabled={assignmentLoading || typeof loadAssignments !== "function"}
-                onClick={() => loadAssignments()}
-              >
-                <RefreshCw size={16} />{" "}
-                {assignmentLoading ? "Se actualizează..." : "Actualizează statusul"}
-              </button>
-            </div>
-          </section>
-        </aside>
+
       </div>
       <p className="pt-assignments-note">
         Atribuirile către grupuri sau către toți utilizatorii pot apărea pe mai multe rânduri, câte

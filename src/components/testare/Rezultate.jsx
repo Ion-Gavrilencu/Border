@@ -1,29 +1,21 @@
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
-  Trophy,
   Users,
   CheckCircle2,
   XCircle,
   Award,
   Search,
   BarChart3,
-  Target,
   Eye,
-  ChevronLeft,
-  ChevronRight,
-  RefreshCw,
   Download,
   Printer,
   CalendarDays,
   Clock3,
-  MoreHorizontal,
   RotateCcw,
-  Medal,
-  FileSpreadsheet,
   Filter,
-  ChevronDown,
 } from "lucide-react";
 import "./Rezultate.css";
+import { TestingStats, TestingPagination } from "./TestingUI";
 import IntegrityReport, {
   integrityMatches,
   integrityLabel,
@@ -71,14 +63,15 @@ const dateText = (value) => {
 };
 const endDate = (r) => r.submitted_at ?? r.finished_at ?? r.completed_at ?? r.started_at;
 const durationOf = (r) => {
+  const fmt = sec => { const n=Math.max(0,Math.round(sec)); return n<60?`${n} s`:`${Math.floor(n/60)} min${n%60?` ${n%60} s`:""}`; };
   const seconds = num(r.duration_seconds);
-  if (seconds != null) return `${Math.round(seconds / 60)} min`;
+  if (seconds != null) return fmt(seconds);
   const direct = num(r.duration_minutes ?? r.duration_min);
-  if (direct != null) return `${Math.round(direct)} min`;
+  if (direct != null) return fmt(direct*60);
   const start = dateOf(r.started_at),
     end = dateOf(r.submitted_at ?? r.finished_at ?? r.completed_at);
   if (!start || !end || end < start) return "—";
-  return `${Math.max(0, Math.round((end - start) / 60000))} min`;
+  return fmt((end-start)/1000);
 };
 const categoryOf = (r, tests) => {
   const found = tests.find(
@@ -90,17 +83,6 @@ const csvCell = (v) =>
   `"${String(v ?? "")
     .replace(/^\s*[=+@-]|^[\t\r\n]/, "'$&")
     .replace(/"/g, '""')}"`;
-const statWave = (
-  <svg className="pt-r-wave" viewBox="0 0 76 35" aria-hidden="true">
-    <path
-      d="M1 28 C12 10 18 32 29 20 S44 7 53 12 S65 7 75 3"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-      strokeLinecap="round"
-    />
-  </svg>
-);
 const EMAIL_STATES = {
   PENDING: "În așteptare",
   SENDING: "În curs / neconfirmat",
@@ -166,7 +148,6 @@ export default function Rezultate({ ctx }) {
   const [page, setPage] = useState(1);
   const [integrityFilter, setIntegrityFilter] = useState("all");
   const [emailFilter, setEmailFilter] = useState("all");
-  const [showReports, setShowReports] = useState(false);
   const tests = Array.isArray(managed) ? managed : [];
   const rows = Array.isArray(reportRows) ? reportRows : [];
   const testOptions = useMemo(
@@ -290,106 +271,24 @@ export default function Rezultate({ ctx }) {
     else if (typeof openEditor === "function") openEditor(r);
   };
   const statCards = [
-    { label: "Participanți", value: filtered.length, icon: Users, color: "blue" },
-    {
-      label: "Promovați",
-      value: passed,
-      icon: CheckCircle2,
-      color: "green",
-      sub: rate == null ? null : `${rate}%`,
-    },
-    {
-      label: "Nepromovați",
-      value: failed,
-      icon: XCircle,
-      color: "red",
-      sub: rate == null ? null : `${100 - rate}%`,
-    },
-    {
-      label: "Nota medie",
-      value: average == null ? "—" : formatGrade(average),
-      icon: Award,
-      color: "purple",
-    },
+    { label: "Rezultate", value: filtered.length, Icon: Users },
+    { label: "Promovate", value: passed, Icon: CheckCircle2, tone: "green", detail: rate == null ? "—" : `${rate}% din cele evaluate` },
+    { label: "Nepromovate", value: failed, Icon: XCircle, detail: rate == null ? "—" : `${100 - rate}% din cele evaluate` },
+    { label: "Nota medie", value: formatGrade(average), Icon: Award },
   ];
   return (
     <div className="pt-reports-page">
       <div className="pt-reports-layout">
         <main className="pt-reports-main">
-          <section className="pt-reports-panel pt-reports-overview">
-            <div className="pt-reports-heading">
-              <div className="pt-reports-heading-left">
-                <span className="pt-reports-heading-icon">
-                  <Trophy size={25} />
-                </span>
-                <div>
-                  <h2>Rezultate</h2>
-                  <p>Vizualizează și analizează rezultatele testelor finalizate</p>
-                </div>
-              </div>
-              <div className="pt-reports-actions">
-                <button
-                  type="button"
-                  onClick={exportCsv}
-                  className="pt-r-button"
-                  title="Export CSV compatibil Excel"
-                >
-                  <Download size={17} /> Exportă (Excel/CSV)
-                </button>
-                <button type="button" onClick={() => window.print()} className="pt-r-button">
-                  <Printer size={17} /> PDF
-                </button>
-                <div className="pt-r-report-menu">
-                  <button
-                    type="button"
-                    className="pt-r-button"
-                    onClick={() => setShowReports((v) => !v)}
-                    aria-expanded={showReports}
-                  >
-                    <BarChart3 size={17} /> Rapoarte <ChevronDown size={15} />
-                  </button>
-                  {showReports && (
-                    <div className="pt-r-menu">
-                      <button
-                        onClick={() => {
-                          setShowReports(false);
-                          exportCsv();
-                        }}
-                      >
-                        Exportă rezultatele filtrate
-                      </button>
-                      <button
-                        onClick={() => {
-                          setShowReports(false);
-                          window.print();
-                        }}
-                      >
-                        Tipărește / Salvează PDF
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="pt-reports-stats">
-              {statCards.map(({ label, value, icon: Icon, color, sub }) => (
-                <div className={`pt-r-stat pt-r-${color}`} key={label}>
-                  <span className="pt-r-stat-icon">
-                    <Icon size={29} />
-                  </span>
-                  <div className="pt-r-stat-body">
-                    <span>{label}</span>
-                    <div className="pt-r-stat-number">
-                      <strong>{value}</strong>
-                      {sub && <em>{sub}</em>}
-                    </div>
-                  </div>
-                  {statWave}
-                </div>
-              ))}
-            </div>
-          </section>
+          <TestingStats items={statCards} />
           <section className="pt-reports-panel pt-reports-data">
+            <div className="pt-r-section-head">
+              <div><h2>Istoricul rezultatelor</h2><p>Consultă evaluările, integritatea și starea notificărilor.</p></div>
+              <div className="pt-reports-actions">
+                <button type="button" onClick={exportCsv} className="pt-r-button pt-r-export" disabled={!filtered.length}><Download size={17}/> <span>Exportă CSV</span></button>
+                <button type="button" onClick={() => window.print()} className="pt-r-button"><Printer size={17}/> Tipărește / PDF</button>
+              </div>
+            </div>
             <div className="pt-reports-filters">
               <label className="pt-r-search">
                 <Search size={19} />
@@ -610,7 +509,7 @@ export default function Rezultate({ ctx }) {
                                   typeof openEditor !== "function"
                                 }
                               >
-                                <Eye size={19} />
+                                <Eye size={19} /> <span>Detalii</span>
                               </button>
                             </td>
                           </tr>
@@ -673,6 +572,12 @@ export default function Rezultate({ ctx }) {
                             <strong>{durationOf(r)}</strong>
                           </div>
                         </div>
+                        <div className="pt-r-mobile-integrity">
+                          <span className="pt-r-mobile-caption">Integritate și notificări</span>
+                          <IntegrityReport row={r} name={userOf(r)} title={titleOf(r)} />
+                          {r.completion_reason === "IDLE" && <small>Finalizare: inactivitate</small>}
+                          <ResultEmailStatus row={r} />
+                        </div>
                         <div className="pt-r-mobile-footer">
                           <span>
                             <CalendarDays size={15} /> {dateText(endDate(r))}
@@ -694,124 +599,23 @@ export default function Rezultate({ ctx }) {
                     {Math.min(safePage * PAGE_SIZE, filtered.length)} din {filtered.length}{" "}
                     rezultate
                   </span>
-                  <div>
-                    <button
-                      disabled={safePage <= 1}
-                      onClick={() => setPage(Math.max(1, safePage - 1))}
-                      aria-label="Pagina precedentă"
-                    >
-                      <ChevronLeft size={18} />
-                    </button>
-                    {Array.from({ length: pages }, (_, i) => i + 1)
-                      .filter(
-                        (n) => pages <= 7 || n === 1 || n === pages || Math.abs(n - safePage) <= 1,
-                      )
-                      .map((n, i, arr) => (
-                        <React.Fragment key={n}>
-                          {i > 0 && n - arr[i - 1] > 1 && <span className="pt-r-ellipsis">…</span>}
-                          <button
-                            className={safePage === n ? "active" : ""}
-                            onClick={() => setPage(n)}
-                            aria-label={`Pagina ${n}`}
-                            aria-current={safePage === n ? "page" : undefined}
-                          >
-                            {n}
-                          </button>
-                        </React.Fragment>
-                      ))}
-                    <button
-                      disabled={safePage >= pages}
-                      onClick={() => setPage(Math.min(pages, safePage + 1))}
-                      aria-label="Pagina următoare"
-                    >
-                      <ChevronRight size={18} />
-                    </button>
-                  </div>
+                  <TestingPagination page={safePage} pages={pages} onChange={setPage} />
                 </div>
               </>
             )}
           </section>
+          <details className="pt-reports-panel pt-r-analysis">
+            <summary><BarChart3 size={19}/> Analiză suplimentară a notelor</summary>
+            <div className="pt-r-analysis-grid">
+              <section><h3>Distribuția notelor</h3>
+                {gradeBuckets.map((n,i) => <div className="pt-r-bucket" key={i}><span>{["1–4,9", "5–6,9", "7–7,9", "8–8,9", "9–10"][i]}</span><div className="pt-r-track"><span style={{width: `${n / maxBucket * 100}%`}}/></div><strong>{n}</strong></div>)}
+                {!grades.length && <p>Nu există note disponibile.</p>}
+              </section>
+              <section><h3>Top rezultate</h3>{top.length ? top.map((r,i) => <div className="pt-r-top" key={`${r.id ?? i}-${i}`}><span><strong>{userOf(r)}</strong><small>{titleOf(r)}</small></span><strong>{formatGrade(gradeOf(r))}</strong></div>) : <p>Nu există rezultate cu note.</p>}</section>
+            </div>
+          </details>
         </main>
-        <aside className="pt-reports-aside">
-          <section className="pt-reports-panel pt-r-side">
-            <h3>
-              <Target size={23} /> Rata de promovare
-            </h3>
-            <div className="pt-r-donut-row">
-              <div className="pt-r-donut" style={{ "--rate": `${rate ?? 0}%` }}>
-                <div>
-                  <strong>{rate == null ? "—" : `${rate}%`}</strong>
-                  <span>Promovare</span>
-                </div>
-              </div>
-              <div className="pt-r-legend">
-                <div>
-                  <i className="pt-r-dot green" />
-                  Promovați{" "}
-                  <strong>
-                    {passed}
-                    {rate != null ? ` (${rate}%)` : ""}
-                  </strong>
-                </div>
-                <div>
-                  <i className="pt-r-dot red" />
-                  Nepromovați{" "}
-                  <strong>
-                    {failed}
-                    {rate != null ? ` (${100 - rate}%)` : ""}
-                  </strong>
-                </div>
-                <div>
-                  <i className="pt-r-dot gray" />
-                  Evaluați <strong>{evaluated.length}</strong>
-                </div>
-              </div>
-            </div>
-            {rate == null && (
-              <p className="pt-r-muted">
-                Nu există verdicte de promovare în rezultatele selectate.
-              </p>
-            )}
-          </section>
-          <section className="pt-reports-panel pt-r-side">
-            <h3>
-              <BarChart3 size={23} /> Distribuția notelor
-            </h3>
-            <div className="pt-r-chart">
-              {gradeBuckets.map((n, i) => (
-                <div className="pt-r-chart-col" key={i}>
-                  <strong>{n || ""}</strong>
-                  <div className="pt-r-chart-track">
-                    <span style={{ height: `${(n / maxBucket) * 100}%` }} />
-                  </div>
-                  <small>{["1–4,9", "5–6,9", "7–7,9", "8–8,9", "9–10"][i]}</small>
-                </div>
-              ))}
-            </div>
-            {!grades.length && <p className="pt-r-muted">Nu există note valide pentru grafic.</p>}
-          </section>
-          <section className="pt-reports-panel pt-r-side">
-            <h3>
-              <Trophy size={23} /> Top rezultate
-            </h3>
-            {top.length ? (
-              top.map((r, i) => (
-                <div className="pt-r-top" key={`${r.id ?? i}-${i}`}>
-                  <span className={`pt-r-medal rank-${i + 1}`}>
-                    <Medal size={23} />
-                  </span>
-                  <div>
-                    <strong>{userOf(r)}</strong>
-                    <small>{titleOf(r)}</small>
-                  </div>
-                  <b>{formatGrade(gradeOf(r))}</b>
-                </div>
-              ))
-            ) : (
-              <p className="pt-r-muted">Nu există rezultate cu note pentru clasament.</p>
-            )}
-          </section>
-        </aside>
+
       </div>
       <p className="pt-r-source-note">
         Statisticile sunt calculate din rezultatele încărcate prin API. Dacă API-ul limitează

@@ -68,6 +68,7 @@ router.use(authorizeRoles("ADMIN", "EDITOR"));
 router.get("/dashboard/stats", c.dashboardStats);
 router.get("/incercari/:attemptId/revizuire-manager", c.managerAttemptReview);
 router.post("/incercari/:attemptId/evaluare-manuala", c.gradeManualAttempt);
+router.post("/incercari/:attemptId/autorizare-raspunsuri", c.authorizeAttemptAnswers);
 router.get("/utilizatori-eligibili", c.eligibleUsers);
 router.get("/teste", c.listTests);
 router.post("/teste", c.createTest);

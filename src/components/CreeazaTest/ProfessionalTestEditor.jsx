@@ -123,7 +123,7 @@ export default function ProfessionalTestEditor({
       : Array.isArray(initialData.assignments)
         ? initialData.assignments
         : [],
-    ...(assignmentOnly ? { assignmentType: "individual", assignmentGroupId: "" } : {}),
+    ...(assignmentOnly ? { assignmentType: ["group", "individual", "all"].includes(initialData.assignmentType) ? initialData.assignmentType : "individual", assignmentGroupId: "" } : {}),
   }));
   // Sincronizăm doar când CONȚINUTUL datelor inițiale se schimbă,
   // nu la fiecare randare a componentei părinte.
@@ -136,7 +136,7 @@ export default function ProfessionalTestEditor({
       ...data,
       questions: Array.isArray(data.questions) ? data.questions : [],
       assignments: assignmentOnly ? [] : Array.isArray(data.assignments) ? data.assignments : [],
-      ...(assignmentOnly ? { assignmentType: "individual", assignmentGroupId: "" } : {}),
+      ...(assignmentOnly ? { assignmentType: ["group", "individual", "all"].includes(initialData.assignmentType) ? initialData.assignmentType : "individual", assignmentGroupId: "" } : {}),
     });
   }, [initialDataSignature, assignmentOnly]);
   const [step, setStep] = useState(assignmentOnly ? 2 : 0),
@@ -157,7 +157,7 @@ export default function ProfessionalTestEditor({
           : Array.isArray(initialData.assignments)
             ? initialData.assignments
             : [],
-        ...(assignmentOnly ? { assignmentType: "individual", assignmentGroupId: "" } : {}),
+        ...(assignmentOnly ? { assignmentType: ["group", "individual", "all"].includes(initialData.assignmentType) ? initialData.assignmentType : "individual", assignmentGroupId: "" } : {}),
       }),
     );
   }, [initialDataSignature, assignmentOnly]);

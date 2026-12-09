@@ -1,4 +1,4 @@
-import React, { useId } from "react";
+import React, { useId, useState, useEffect, useRef } from "react";
 import {
   ClipboardList,
   SlidersHorizontal,
@@ -11,7 +11,11 @@ import {
   Clock3,
   RefreshCw,
   Info,
+  ChevronDown,
+  Plus,
+  X,
 } from "lucide-react";
+import { getTestPreferences, saveTestPreferences } from "../../services/professionalTestingService";
 import "./DetaliiTest.css";
 import "./DetaliiTestV4.css";
 
@@ -23,8 +27,9 @@ const CATEGORIES = [
   "Juridic",
   "General",
 ];
-function Field({ label, required = false, hint, icon: Icon, children, className = "" }) {
+function Field({ label, required = false, hint, icon: Icon, children, action, className = "" }) {
   const id = useId();
+  const InputGroup = action ? "div" : React.Fragment;
   return (
     <div className={`pte-field ptd-field ${className}`}>
       <div className="ptd-label-line">
@@ -38,6 +43,7 @@ function Field({ label, required = false, hint, icon: Icon, children, className 
           </span>
         )}
       </div>
+      <InputGroup {...(action ? { className: "ptd-input-group" } : {})}>
       <div className="ptd-input-wrap">
         {Icon && <Icon className="ptd-input-icon" size={19} aria-hidden="true" />}
         {React.Children.map(children, (child) =>
@@ -50,6 +56,8 @@ function Field({ label, required = false, hint, icon: Icon, children, className 
             : child,
         )}
       </div>
+      {action}
+      </InputGroup>
       {hint && (
         <small className="ptd-help" id={`${id}-hint`}>
           {hint}
@@ -75,14 +83,68 @@ function Switch({ checked, onChange, label, hint }) {
     </label>
   );
 }
+function Section({ icon: Icon, title, subtitle, children, advanced = false }) {
+  const heading = <><span className="ptd-section-symbol"><Icon size={20} aria-hidden="true" /></span><span className="ptd-section-copy"><span className="ptd-section-name">{title}</span><small>{subtitle}</small></span></>;
+  return advanced ? (
+    <details className="ptd-section ptd-advanced">
+      <summary>{heading}<ChevronDown className="ptd-chevron" size={18} aria-hidden="true" /></summary>
+      <div className="ptd-section-body">{children}</div>
+    </details>
+  ) : (
+    <section className="ptd-section"><h3 className="ptd-section-heading">{heading}</h3><div className="ptd-section-body">{children}</div></section>
+  );
+}
 export default function DetaliiTest({ form, set }) {
-  const categories = [
-    ...new Set([
-      ...CATEGORIES,
-      ...(Array.isArray(form.personalCategories) ? form.personalCategories : []),
-      ...(form.category ? [form.category] : []),
-    ]),
-  ];
+  const [personal, setPersonal] = useState([]);
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [categoryError, setCategoryError] = useState("");
+  const categoryLock = useRef(false);
+  const inputRef = useRef(null);
+  const addId = useId();
+  const normalize = (value) => value.trim().toLocaleLowerCase("ro");
+  useEffect(() => {
+    let active = true;
+    getTestPreferences().then((result) => {
+      if (active && !categoryLock.current) setPersonal(result?.preferences?.personalCategories || []);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  useEffect(() => { if (adding) inputRef.current?.focus(); }, [adding]);
+  const categories = [...new Map([
+    ...CATEGORIES,
+    ...(Array.isArray(form.personalCategories) ? form.personalCategories : []),
+    ...(Array.isArray(personal) ? personal : []),
+    ...(form.category ? [form.category] : []),
+  ].map((value) => [normalize(value), value])).values()];
+  const addCategory = async () => {
+    if (categoryLock.current) return;
+    const value = name.trim();
+    if (!value || value.length > 100) { setCategoryError("Introdu o denumire între 1 și 100 de caractere."); return; }
+    const existing = categories.find((item) => normalize(item) === normalize(value));
+    if (existing) { set("category", existing); setAdding(false); setName(""); setCategoryError(""); return; }
+    categoryLock.current = true;
+    setSaving(true);
+    setCategoryError("");
+    try {
+      // PUT replaces preferences: read latest values and preserve unrelated settings.
+      const result = await getTestPreferences();
+      const preferences = result?.preferences || {};
+      const current = Array.isArray(preferences.personalCategories) ? preferences.personalCategories : [];
+      const match = current.find((item) => normalize(item) === normalize(value));
+      if (!match && current.length >= 30) throw new Error("Limita este de 30 de categorii personale. Gestionează-le din Setări.");
+      const next = match ? current : [...current, value];
+      if (!match) await saveTestPreferences({ ...preferences, personalCategories: next });
+      setPersonal(next);
+      set("personalCategories", next);
+      set("category", match || value);
+      setAdding(false);
+      setName("");
+    } catch (error) {
+      setCategoryError(error?.response?.data?.message || error.message || "Categoria nu a putut fi salvată.");
+    } finally { categoryLock.current = false; setSaving(false); }
+  };
   const bind = (key) => ({ value: form[key] ?? "", onChange: (e) => set(key, e.target.value) });
   const toggle = (key) => ({ checked: form[key], onChange: (value) => set(key, value) });
   const canRetry = form.allowRetake && Number(form.maxAttempts) > 1;
@@ -97,6 +159,7 @@ export default function DetaliiTest({ form, set }) {
           <p>Completează informațiile de bază și regulile testului.</p>
         </div>
       </div>
+      <Section icon={ClipboardList} title="Informații generale" subtitle="Identificarea și scopul testului">
       <div className="pte-fields two ptd-general-grid">
         <Field label="Titlu test" required>
           <input
@@ -105,16 +168,30 @@ export default function DetaliiTest({ form, set }) {
             placeholder="Ex.: Testarea cunoștințelor de frontieră"
           />
         </Field>
-        <Field label="Categorie" required icon={ShieldCheck}>
-          <select {...bind("category")}>
-            <option value="">Selectează categoria</option>
-            {categories.map((category) => (
-              <option key={category} value={category}>
-                {category}
-              </option>
-            ))}
-          </select>
-        </Field>
+        <div className="ptd-category-block">
+          <Field label="Categorie" required icon={ShieldCheck} action={
+            <button type="button" className="ptd-category-add ptd-category-inline" aria-label={adding ? "Închide adăugarea categoriei" : "Adaugă categorie"} title={adding ? "Închide" : "Adaugă categorie"} aria-expanded={adding} aria-controls={`${addId}-editor`} disabled={saving} onClick={() => { setAdding(!adding); setCategoryError(""); if (adding) setName(""); }}>
+              {adding ? <X size={20} /> : <Plus size={20} />}
+            </button>
+          }>
+            <select {...bind("category")} disabled={saving}>
+              <option value="">Selectează categoria</option>
+              {categories.map((category) => <option key={category} value={category}>{category}</option>)}
+            </select>
+          </Field>
+          {adding && (
+            <div className="ptd-category-editor" id={`${addId}-editor`}>
+              <label htmlFor={addId}>Categorie nouă</label>
+              <input id={addId} ref={inputRef} value={name} maxLength={100} disabled={saving} placeholder="Ex.: Controlul documentelor" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCategory(); } if (e.key === "Escape" && !saving) { e.preventDefault(); setAdding(false); setCategoryError(""); } }} />
+              <div className="ptd-category-actions">
+                <button type="button" className="ptd-category-cancel" disabled={saving} onClick={() => { setAdding(false); setName(""); setCategoryError(""); }}><X size={16} /> Anulează</button>
+                <button type="button" className="ptd-category-save" disabled={saving || !name.trim()} onClick={addCategory}>{saving ? "Se salvează…" : "Salvează categoria"}</button>
+              </div>
+              <small>Categoria va fi disponibilă și la testele viitoare ale contului tău.</small>
+              {categoryError && <p className="ptd-category-error" role="alert">{categoryError}</p>}
+            </div>
+          )}
+        </div>
       </div>
       <Field label="Descriere (opțional)" className="ptd-description">
         <textarea
@@ -124,10 +201,9 @@ export default function DetaliiTest({ form, set }) {
           placeholder="Descrie obiectivul și conținutul testului..."
         />
       </Field>
-      <h3 className="pte-subtitle ptd-section-title">
-        <SlidersHorizontal size={23} /> Setări de evaluare
-      </h3>
-      <div className="pte-soft-panel pte-fields three ptd-evaluation-grid">
+      </Section>
+      <Section icon={SlidersHorizontal} title="Evaluare și punctaj" subtitle="Stabilește criteriile de promovare">
+        <div className="ptd-form-grid">
         <Field label="Metodă de notare" icon={Layers3}>
           <select {...bind("grading")}>
             <option value="grade-percent">Notă + procent</option>
@@ -149,16 +225,8 @@ export default function DetaliiTest({ form, set }) {
             <option value="two-decimals">La două zecimale</option>
           </select>
         </Field>
-        <Field label="Durata testului" required icon={Clock3}>
-          <input {...bind("duration")} type="number" min="1" max="480" step="1" />
-          <span className="ptd-input-suffix">minute</span>
-        </Field>
-        <Field label="Număr de încercări" icon={RefreshCw}>
-          <input {...bind("maxAttempts")} type="number" min="1" max="100" step="1" />
-        </Field>
-      </div>
-      <div className="pte-soft-panel pte-fields two ptd-evaluation-grid" style={{ marginTop: 12 }}>
         <Field
+          className="ptd-wide-field"
           label="Punctaj răspunsuri multiple"
           hint="În modul cu penalizare, fiecare opțiune greșită anulează o opțiune corectă. Punctajul nu poate fi negativ."
         >
@@ -167,6 +235,17 @@ export default function DetaliiTest({ form, set }) {
             <option value="partial">Parțial (zero dacă există opțiuni greșite)</option>
             <option value="penalized">Parțial cu penalizare</option>
           </select>
+        </Field>
+        </div>
+      </Section>
+      <Section icon={Clock3} title="Desfășurarea testului" subtitle="Durată, încercări și selecția întrebărilor">
+        <div className="ptd-form-grid">
+        <Field label="Durata testului" required icon={Clock3}>
+          <input {...bind("duration")} type="number" min="1" max="480" step="1" />
+          <span className="ptd-input-suffix">minute</span>
+        </Field>
+        <Field label="Număr de încercări" icon={RefreshCw}>
+          <input {...bind("maxAttempts")} type="number" min="1" max="100" step="1" />
         </Field>
         <Field
           label="Navigare între întrebări"
@@ -177,37 +256,6 @@ export default function DetaliiTest({ form, set }) {
             <option value="sequential">Secvențială, fără revenire</option>
           </select>
         </Field>
-      </div>
-      <h3 className="pte-subtitle ptd-section-title">
-        <Settings2 size={23} /> Opțiuni suplimentare
-      </h3>
-      <div className="pte-soft-panel pte-switch-grid ptd-options-grid">
-        <Switch {...toggle("allowRetake")} label="Permite reluarea testului după finalizare" />
-        <Field
-          label="Dezvăluirea răspunsurilor corecte"
-          hint="Autorizarea manuală nu este încă implementată."
-        >
-          <select
-            value={form.revealAnswers ?? (form.showCorrect ? "AFTER_SUBMISSION" : "NEVER")}
-            onChange={(e) => set("revealAnswers", e.target.value)}
-          >
-            <option value="NEVER">Niciodată</option>
-            <option value="AFTER_SUBMISSION">După finalizarea încercării</option>
-            <option value="AFTER_DEADLINE">După expirarea termenului</option>
-            {form.revealAnswers === "MANUAL" && (
-              <option value="MANUAL">Manual (configurație existentă)</option>
-            )}
-          </select>
-        </Field>
-        <Switch {...toggle("showGrade")} label="Afișează nota imediat după finalizare" />
-        <Switch {...toggle("shuffleQuestions")} label="Amestecă întrebările" />
-        <Switch {...toggle("showExplanations")} label="Afișează explicații la răspunsuri" />
-        <Switch {...toggle("shuffleAnswers")} label="Amestecă variantele de răspuns" />
-      </div>
-      <h3 className="pte-subtitle ptd-section-title">
-        <ClipboardList size={23} /> Bancă de întrebări
-      </h3>
-      <div className="pte-soft-panel ptd-retry-panel">
         <Field
           label="Întrebări per încercare"
           icon={Layers3}
@@ -222,11 +270,41 @@ export default function DetaliiTest({ form, set }) {
         {Number(form.questionLimit) > form.questions.length && (
           <p className="ptd-help">Adaugă suficiente întrebări înainte de publicare.</p>
         )}
-      </div>
-      <h3 className="pte-subtitle ptd-section-title">
-        <ShieldCheck size={23} /> Integritatea testării
-      </h3>
-      <div className="pte-soft-panel ptd-retry-panel">
+        </div>
+        <div className="ptd-form-grid">
+        <Switch {...toggle("shuffleQuestions")} label="Amestecă întrebările" />
+        <Switch {...toggle("shuffleAnswers")} label="Amestecă variantele de răspuns" />
+        </div>
+      </Section>
+      <Section icon={Settings2} title="Rezultate și feedback" subtitle="Ce informații primește participantul" advanced>
+        <div className="ptd-feedback-layout">
+        <Field
+          className="ptd-feedback-policy"
+          label="Dezvăluirea răspunsurilor corecte"
+          hint={form.revealAnswers === "MANUAL" ? "Administratorul sau editorul responsabil autorizează accesul din revizuirea fiecărei încercări finalizate." : "Alege când participantul poate consulta variantele corecte."}
+        >
+          <select
+            value={form.revealAnswers ?? (form.showCorrect ? "AFTER_SUBMISSION" : "NEVER")}
+            onChange={(e) => set("revealAnswers", e.target.value)}
+          >
+            <option value="NEVER">Niciodată</option>
+            <option value="AFTER_SUBMISSION">După finalizarea încercării</option>
+            <option value="AFTER_DEADLINE">După expirarea termenului</option>
+            <option value="MANUAL">După autorizare manuală</option>
+          </select>
+        </Field>
+        <div className="ptd-feedback-switches">
+        <Switch {...toggle("showGrade")} label="Afișează nota imediat după finalizare" />
+        <Switch {...toggle("showExplanations")} label="Afișează explicații la răspunsuri" />
+        <Switch
+          {...toggle("notifyResult")}
+          label="Notifică participantul la finalizare (în aplicație)"
+        />
+        </div>
+        </div>
+      </Section>
+      <Section icon={ShieldCheck} title="Integritatea testării" subtitle="Inactivitate și părăsirea paginii" advanced>
+        <div className="ptd-form-grid">
         <Field
           label="Avertizare de inactivitate"
           hint="Intervalul maxim fără activitate. Finalizarea automată este opțională."
@@ -251,10 +329,6 @@ export default function DetaliiTest({ form, set }) {
           label="Finalizează automat pentru inactivitate"
           hint="Avertizare cu 60 secunde înainte. Necesită pagina vizibilă și conexiune continuă."
         />
-        <Switch
-          {...toggle("notifyResult")}
-          label="Notifică participantul la finalizare (în aplicație)"
-        />
         <Field label="Politica de integritate" hint="Regula se salvează la începerea încercării.">
           <select value={form.integrityPolicy ?? "INHERIT"} onChange={e => set("integrityPolicy",e.target.value)}>
             <option value="INHERIT">Utilizează setările generale</option>
@@ -273,11 +347,11 @@ export default function DetaliiTest({ form, set }) {
             ))}
           </select>
         </Field>
-      </div>
-      <h3 className="pte-subtitle ptd-section-title">
-        <Clock3 size={23} /> Reguli de reîncercare
-      </h3>
-      <div className="pte-soft-panel ptd-retry-panel">
+        </div>
+      </Section>
+      <Section icon={RefreshCw} title="Reguli de reîncercare" subtitle="Reluarea testului și intervalul dintre încercări" advanced>
+        <div className="ptd-retry-layout">
+        <Switch {...toggle("allowRetake")} label="Permite reluarea testului după finalizare" hint="Reluarea este posibilă în limita numărului de încercări configurat." />
         <Field
           label="Interval minim între încercări"
           icon={Clock3}
@@ -294,7 +368,8 @@ export default function DetaliiTest({ form, set }) {
             <option value="48">48 ore</option>
           </select>
         </Field>
-      </div>
+        </div>
+      </Section>
     </section>
   );
 }

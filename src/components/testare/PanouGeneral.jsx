@@ -1,30 +1,21 @@
+import { TestingStats, TestingPagination } from "./TestingUI";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Plus,
   ArrowRight,
   Eye,
   Pencil,
-  Clock3,
   FileCheck2,
-  LayoutDashboard,
   Search,
   Users,
   BarChart3,
   CalendarDays,
   Layers3,
-  ChevronLeft,
   ChevronRight,
   ListChecks,
-  Activity,
   ClipboardCheck,
-  Award,
   Play,
-  ShieldCheck,
   MoreHorizontal,
-  Trash2,
   X,
-  RotateCcw,
-  ArrowDownUp,
   Check,
 } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -75,11 +66,6 @@ const statusMeta = (item) => {
   if (s === "DRAFT" || s === "CIORNA") return { label: "Ciornă", cls: "draft", Icon: null };
   return { label: item.status ?? item.version_status ?? "Necunoscut", cls: "unknown", Icon: null };
 };
-const percentOf = (item) => {
-  const value = number(item.score_percent ?? item.percentage ?? item.percent);
-  return value == null ? null : Math.max(0, Math.min(100, value));
-};
-
 export default function PanouGeneral({ ctx }) {
   const {
     canManage,
@@ -90,17 +76,13 @@ export default function PanouGeneral({ ctx }) {
     setReportPage,
     dashboardMetrics,
     dashboardMetricsError,
-    setTab,
     dashboardSearch,
     setDashboardSearch,
     dashboardPage,
     setDashboardPage,
-    results = [],
     managed = [],
     attemptRows = [],
-    setShowCreate,
     openEditor,
-    openFinishedAttempt,
     versionIdOf,
   } = ctx;
   const [category, setCategory] = useState("all");
@@ -108,7 +90,7 @@ export default function PanouGeneral({ ctx }) {
   const [sort, setSort] = useState("newest");
   const [menuId, setMenuId] = useState(null);
   const [menuPosition, setMenuPosition] = useState(null);
-  const [pageSize, setPageSize] = useState(4);
+  const pageSize = 5;
   const menuTrigger = useRef(null);
   const menuPanel = useRef(null);
   const closeMenu = () => setMenuId(null);
@@ -223,14 +205,6 @@ export default function PanouGeneral({ ctx }) {
   const rawRate = number(metrics?.pass_rate);
   const chartRate = rawRate != null && rawRate >= 0 && rawRate <= 100 ? rawRate : null;
   const rate = chartRate;
-  const recent = [...(Array.isArray(results) ? results : [])]
-    .filter((item) =>
-      ["SUBMITTED", "EXPIRED", "FINISHED", "COMPLETED"].includes(
-        String(item.status ?? item.attempt_status ?? "").toUpperCase(),
-      ),
-    )
-    .sort((a, b) => (Date.parse(dateOf(b)) || 0) - (Date.parse(dateOf(a)) || 0))
-    .slice(0, 4);
   const totalCompleted = metrics?.completed ?? null;
   const evaluated =
     metrics?.evaluated ??
@@ -245,502 +219,60 @@ export default function PanouGeneral({ ctx }) {
       ? "#e3e8f7"
       : `conic-gradient(from -90deg, #08a349 0% ${chartRate}%, #e65d19 ${chartRate}% 100%)`;
   const stats = [
-    { label: "Teste totale", value: metrics?.total_tests ?? "—", Icon: Layers3, theme: "blue" },
-    { label: "Teste active", value: metrics?.active_tests ?? "—", Icon: Users, theme: "violet" },
-    { label: "Încercări înregistrate", value: attemptsCount, Icon: ClipboardCheck, theme: "cyan" },
-    {
-      label: "Rată de promovare",
-      value: rate == null ? "—" : `${Math.round(rate)}%`,
-      Icon: Award,
-      theme: "purple",
-    },
+    { label: "Teste disponibile", value: metrics?.total_tests ?? "—", detail: `${metrics?.active_tests ?? "—"} active`, Icon: Layers3 },
+    { label: "Încercări", value: attemptsCount, detail: `${totalCompleted ?? "—"} finalizate`, Icon: ClipboardCheck },
+    { label: "Rezultate evaluate", value: evaluated ?? "—", detail: "Cu rezultat stabilit", Icon: FileCheck2 },
+    { label: "Destinatari unici", value: metrics?.unique_recipients ?? "—", detail: "Utilizatori activi atribuiți", Icon: Users },
   ];
-  const goPage = (next) => {
-    setDashboardPage(Math.max(1, Math.min(pages, next)));
-    setMenuId(null);
-  };
-  const changeFilter = (setter) => (event) => {
-    setter(event.target.value);
-    setDashboardPage(1);
-  };
-
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterCount = Number(category !== "all") + Number(status !== "all") + Number(sort !== "newest");
+  const resetFilters = () => { setDashboardSearch(""); setCategory("all"); setStatus("all"); setSort("newest"); setDashboardPage(1); };
+  const changeFilter = (setter) => (event) => { setter(event.target.value); setDashboardPage(1); };
+  const goPage = (next) => setDashboardPage(Math.max(1, Math.min(pages, next)));
   return (
-    <div className="pt-dashboard pt-dashboard-premium pt-mobile-refresh">
-      <div className="pt-dashboard-stats">
-        {stats.map(({ label, value, Icon, theme }) => (
-          <div className={`pt-dashboard-stat pt-ds-${theme}`} key={label}>
-            <span className="pt-dashboard-stat-icon">
-              <Icon size={29} strokeWidth={2.2} />
-            </span>
-            <div className="pt-stat-copy">
-              <span>{label}</span>
-              <strong>{value}</strong>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {dashboardMetricsError && (
-        <p className="pt-dashboard-muted" role="alert">
-          Statisticile nu au putut fi încărcate: {dashboardMetricsError}
-        </p>
-      )}
-      <div className="pt-dashboard-grid">
-        <div className="pt-dashboard-main">
-          <section className="pt-dashboard-card pt-dashboard-create">
-            <div className="pt-dashboard-section-title">
-              <span className="pt-dashboard-section-icon">
-                <Layers3 size={27} />
-              </span>
-              <div>
-                <h2>Creează un test nou</h2>
-                <p>Adaugă un test, definește întrebările și configurează regulile de evaluare.</p>
-              </div>
-            </div>
-            {canManage && (
-              <button
-                type="button"
-                className="pt-button pt-button-primary pt-create-action"
-                onClick={() => setShowCreate(true)}
-              >
-                <Plus size={19} /> Creează test
-              </button>
-            )}
-            <div className="pt-dashboard-steps">
-              {[
-                ["1. Detalii test", "Titlu, descriere, categorie", FileCheck2],
-                ["2. Întrebări", "Adaugă sau importă întrebări", ListChecks],
-                ["3. Publicare", "Activează testul", Play],
-                ["4. Atribuire", "Selectează destinatarii", Users],
-              ].map(([name, detail, Icon], index) => (
-                <div className="pt-dashboard-step" key={name}>
-                  <span>
-                    <Icon size={25} />
-                  </span>
-                  <b>{name}</b>
-                  <small>{detail}</small>
-                  {index < 3 && <ChevronRight className="pt-dashboard-step-arrow" size={22} />}
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="pt-dashboard-card pt-suite-card">
-            <div className="pt-dashboard-section-title">
-              <Layers3 className="pt-section-blue" size={27} />
-              <div>
-                <h2>Suita de teste</h2>
-                <p>Testele create și administrate în platformă</p>
-              </div>
-            </div>
-            <div className="pt-dashboard-filters">
-              <label className="pt-dashboard-search">
-                <Search size={20} />
-                <input
-                  value={dashboardSearch}
-                  onChange={(e) => {
-                    setDashboardSearch(e.target.value);
-                    setDashboardPage(1);
-                  }}
-                  placeholder="Caută test după titlu, categorie..."
-                  aria-label="Caută teste"
-                />
-                {dashboardSearch && (
-                  <button
-                    type="button"
-                    className="pt-pg-clear"
-                    aria-label="Șterge căutarea"
-                    onClick={() => {
-                      setDashboardSearch("");
-                      setDashboardPage(1);
-                    }}
-                  >
-                    <X size={16} />
-                  </button>
-                )}
-              </label>
-              <label className="pt-filter-select">
-                <LayoutDashboard size={17} />
-                <select
-                  value={category}
-                  onChange={changeFilter(setCategory)}
-                  aria-label="Filtrează după categorie"
-                >
-                  <option value="all">Toate categoriile</option>
-                  {categories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <ChevronRight size={16} />
-              </label>
-              <label className="pt-filter-select">
-                <Activity size={17} />
-                <select
-                  value={status}
-                  onChange={changeFilter(setStatus)}
-                  aria-label="Filtrează după stare"
-                >
-                  <option value="all">Toate stările</option>
-                  <option value="active">Active</option>
-                  <option value="draft">Ciorne</option>
-                  <option value="scheduled">Programate</option>
-                  <option value="finished">Finalizate</option>
-                  <option value="unknown">Alte stări</option>
-                </select>
-                <ChevronRight size={16} />
-              </label>
-              <label className="pt-filter-select">
-                <ArrowDownUp size={17} />
-                <select value={sort} onChange={changeFilter(setSort)} aria-label="Sortează testele">
-                  <option value="newest">Mai noi</option>
-                  <option value="oldest">Mai vechi</option>
-                  <option value="title">Titlu A–Z</option>
-                </select>
-                <ChevronRight size={16} />
-              </label>
-            </div>
-            <div className="pt-pg-toolbar">
-              <span aria-live="polite">
-                {tests.length} din {allTests.length} teste
-              </span>
-              <button
-                type="button"
-                className="pt-pg-reset"
-                disabled={
-                  !dashboardSearch && category === "all" && status === "all" && sort === "newest"
-                }
-                onClick={() => {
-                  setDashboardSearch("");
-                  setCategory("all");
-                  setStatus("all");
-                  setSort("newest");
-                  setDashboardPage(1);
-                }}
-              >
-                <RotateCcw size={15} /> Resetează filtrele
-              </button>
-            </div>
-            <div className="pt-dashboard-table-wrap">
-              <table className="pt-dashboard-table">
-                <thead>
-                  <tr>
-                    <th>Titlu test</th>
-                    <th>Categorie</th>
-                    <th>Întrebări</th>
-                    <th>Durată</th>
-                    <th>Încercări</th>
-                    <th>Stare</th>
-                    <th>Acțiuni</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible.map((item, index) => {
-                    const s = statusMeta(item);
-                    const testKey = item.id ?? item.version_id ?? `${page}-${index}`;
-                    const cat = String(item.category_name ?? item.category ?? "General");
-                    return (
-                      <tr key={testKey}>
-                        <td data-label="Titlu test">
-                          <div className="pt-test-title-cell">
-                            <span className="pt-test-row-icon">
-                              <ShieldCheck size={20} />
-                            </span>
-                            <span>
-                              <strong>{item.title ?? item.test_title ?? "Test fără titlu"}</strong>
-                              <small>
-                                {dateOf(item)
-                                  ? `Actualizat: ${dateLabel(dateOf(item))}`
-                                  : item.description || ""}
-                              </small>
-                            </span>
-                          </div>
-                        </td>
-                        <td data-label="Categorie">
-                          <span
-                            className={`pt-category-chip pt-category-${normalize(cat).includes("legis") ? "blue" : normalize(cat).includes("manage") ? "violet" : "neutral"}`}
-                          >
-                            {cat}
-                          </span>
-                        </td>
-                        <td data-label="Întrebări">
-                          {item.question_count ?? item.questions_count ?? "—"}
-                        </td>
-                        <td data-label="Durată">
-                          {item.duration_minutes != null ? `${item.duration_minutes} min` : "—"}
-                        </td>
-                        <td data-label="Încercări">{attemptCountFor(item)}</td>
-                        <td data-label="Stare">
-                          <span className={`pt-dashboard-status pt-status-${s.cls}`}>
-                            {s.Icon && (
-                              <s.Icon
-                                size={13}
-                                fill={s.cls === "active" ? "currentColor" : "none"}
-                              />
-                            )}
-                            {s.label}
-                          </span>
-                        </td>
-                        <td data-label="Acțiuni">
-                          <div className="pt-row-actions">
-                            <button
-                              type="button"
-                              className="pt-dashboard-view"
-                              onClick={() => openEditor(item)}
-                              disabled={versionIdOf(item) == null}
-                              title="Deschide testul"
-                              aria-label="Deschide testul"
-                            >
-                              <Eye size={19} />
-                            </button>
-                            {canManage && (
-                              <button
-                                type="button"
-                                className="pt-dashboard-view"
-                                onClick={(event) => toggleMenu(event, testKey)}
-                                aria-expanded={menuId === testKey}
-                                title="Mai multe acțiuni"
-                                aria-label="Mai multe acțiuni"
-                              >
-                                <MoreHorizontal size={21} />
-                              </button>
-                            )}
-                            {menuId === testKey && canManage && (
-                              <div className="pt-row-menu">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setMenuId(null);
-                                    openEditor(item);
-                                  }}
-                                  disabled={versionIdOf(item) == null}
-                                >
-                                  <Pencil size={15} />{" "}
-                                  {statusOf(item) === "DRAFT" ? "Editează" : "Vizualizează"}
-                                </button>
-                                {statusOf(item) === "PUBLISHED" && versionIdOf(item) != null && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setMenuId(null);
-                                      navigate(
-                                        `/testare/${encodeURIComponent(versionIdOf(item))}/editare?mod=atribuire`,
-                                      );
-                                    }}
-                                  >
-                                    <Users size={15} /> Atribuie
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={versionIdOf(item) == null}
-                                  onClick={() => {
-                                    setMenuId(null);
-                                    setReportTest(String(versionIdOf(item)));
-                                    setReportPage(1);
-                                    setTab("reports");
-                                  }}
-                                >
-                                  <BarChart3 size={15} /> Rezultate
-                                </button>
-                                {canDelete && item.id != null && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setMenuId(null);
-                                      setDeleteTarget({ id: item.id, title: item.title });
-                                    }}
-                                  >
-                                    Arhivează testul
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-              {!visible.length && (
-                <div className="pt-empty">Nu există teste pentru filtrele selectate.</div>
-              )}
-            </div>
-            <div className="pt-dashboard-footer">
-              <span>
-                Afișează {visible.length ? (page - 1) * pageSize + 1 : 0} –{" "}
-                {Math.min(page * pageSize, tests.length)} din {tests.length} teste
-              </span>
-              <label className="pt-pg-size">
-                Pe pagină{" "}
-                <select
-                  value={pageSize}
-                  onChange={(event) => {
-                    setPageSize(Number(event.target.value));
-                    setDashboardPage(1);
-                  }}
-                  aria-label="Teste pe pagină"
-                >
-                  {[4, 8, 12, 24].map((size) => (
-                    <option key={size} value={size}>
-                      {size}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div>
-                <button
-                  type="button"
-                  disabled={page <= 1}
-                  onClick={() => goPage(page - 1)}
-                  aria-label="Pagina precedentă"
-                >
-                  <ChevronLeft size={19} />
-                </button>
-                {Array.from(
-                  { length: Math.min(pages, 5) },
-                  (_, i) => Math.max(1, Math.min(pages - 4, page - 2)) + i,
-                )
-                  .filter((p) => p <= pages)
-                  .map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      className={page === p ? "pt-page-current" : ""}
-                      onClick={() => goPage(p)}
-                      aria-label={`Pagina ${p}`}
-                      aria-current={page === p ? "page" : undefined}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                <button
-                  type="button"
-                  disabled={page >= pages}
-                  onClick={() => goPage(page + 1)}
-                  aria-label="Pagina următoare"
-                >
-                  <ChevronRight size={19} />
-                </button>
-              </div>
-            </div>
-          </section>
-        </div>
-        <aside className="pt-dashboard-aside">
-          <section className="pt-dashboard-card pt-recent-card">
-            <div className="pt-dashboard-section-title">
-              <Clock3 className="pt-section-blue" size={25} />
-              <h2>Încercările mele recente</h2>
-              <button type="button" className="pt-aside-link" onClick={() => setTab("results")}>
-                Vezi toate <ArrowRight size={17} />
-              </button>
-            </div>
-            {recent.map((item, index) => {
-              const score = percentOf(item);
-              const displayName =
-                item.user_name ??
-                item.full_name ??
-                item.student_name ??
-                item.assignee_name ??
-                item.employee_name ??
-                null;
-              return (
-                <button
-                  className="pt-dashboard-recent"
-                  type="button"
-                  key={item.attempt_id ?? item.id ?? index}
-                  onClick={() => openFinishedAttempt(item)}
-                >
-                  <span className="pt-dashboard-recent-icon">
-                    <Users size={19} />
-                  </span>
-                  <span className="pt-recent-text">
-                    <strong>
-                      {displayName || item.test_title || item.title || "Test profesional"}
-                    </strong>
-                    <small>
-                      {displayName
-                        ? (item.test_title ?? item.title ?? "Test profesional")
-                        : item.grade != null
-                          ? `Nota: ${item.grade}`
-                          : "Rezultat personal"}
-                    </small>
-                  </span>
-                  {score != null && (
-                    <span
-                      className={`pt-score-pill ${item.passed === true ? "pt-score-good" : item.passed === false ? "pt-score-low" : "pt-score-mid"}`}
-                    >
-                      {Math.round(score)}%
-                    </span>
-                  )}
-                  <time>
-                    {dateOf(item)
-                      ? new Date(dateOf(item)).toLocaleDateString("ro-RO", {
-                          day: "2-digit",
-                          month: "2-digit",
-                        })
-                      : ""}
-                  </time>
-                </button>
-              );
+    <div className="bpg">
+      {dashboardMetricsError && <p className="bpg-error" role="alert">Statisticile nu au putut fi încărcate: {dashboardMetricsError}</p>}
+      <TestingStats items={stats} />
+      <div className="bpg-grid">
+        <section className="bpg-card bpg-tests">
+          <header className="bpg-card-head"><div><h2>Teste recente</h2><p>Gestionează testele și versiunile acestora.</p></div><button type="button" className="bpg-link" onClick={()=>ctx.changeTab("manage")}>Toate testele <ArrowRight size={16}/></button></header>
+          <div className="bpg-searchbar"><label className="bpg-search"><Search size={19}/><input aria-label="Caută teste" placeholder="Caută un test…" value={dashboardSearch} onChange={e=>{setDashboardSearch(e.target.value);setDashboardPage(1);}}/>{dashboardSearch && <button type="button" className="bpg-icon" aria-label="Șterge căutarea" onClick={()=>{setDashboardSearch("");setDashboardPage(1);}}><X size={17}/></button>}</label><button type="button" className="bpg-outline" aria-expanded={filtersOpen} aria-controls="bpg-filters" onClick={()=>setFiltersOpen(v=>!v)}><ListChecks size={18}/> Filtre{filterCount ? ` (${filterCount})` : ""}</button></div>
+          {filtersOpen && <div id="bpg-filters" className="bpg-filters">
+            <label>Categorie<select value={category} onChange={changeFilter(setCategory)}><option value="all">Toate categoriile</option>{categories.map(c=><option key={c} value={c}>{c}</option>)}</select></label>
+            <label>Stare<select value={status} onChange={changeFilter(setStatus)}><option value="all">Toate stările</option>{[["active","Active"],["draft","Ciorne"],["scheduled","Programate"],["finished","Finalizate"],["unknown","Alte stări"]].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+            <label>Sortare<select value={sort} onChange={changeFilter(setSort)}><option value="newest">Mai noi</option><option value="oldest">Mai vechi</option><option value="title">Titlu A–Z</option></select></label>
+          </div>}
+          <div className="bpg-count"><span aria-live="polite">{tests.length} din {allTests.length} teste</span>{(filterCount>0||dashboardSearch)&&<button type="button" className="bpg-link" onClick={resetFilters}>Resetează</button>}</div>
+          <div className="bpg-list">
+            <div className="bpg-table-head" aria-hidden="true"><span>Denumire test</span><span>Întrebări</span><span>Durată</span><span>Încercări</span><span>Stare</span><span>Acțiuni</span></div>
+            {visible.map((item,index)=>{
+              const st=statusMeta(item), key=item.id??item.version_id??`${page}-${index}`, version=versionIdOf(item);
+              return <article className="bpg-test" key={key}>
+                <div className="bpg-test-name"><button type="button" className="bpg-name" disabled={version==null} onClick={()=>openEditor(item)}>{item.title??item.test_title??"Test fără titlu"}</button><small>{item.category_name??item.category??"General"}{dateLabel(dateOf(item)) ? ` · ${dateLabel(dateOf(item))}` : ""}</small></div>
+                <div className="bpg-test-value"><small>Întrebări</small><strong>{item.question_count??item.questions_count??"—"}</strong></div>
+                <div className="bpg-test-value"><small>Durată</small><strong>{item.duration_minutes!=null?`${item.duration_minutes} min`:"—"}</strong></div>
+                <div className="bpg-test-value"><small>Încercări</small><strong>{attemptCountFor(item)}</strong></div>
+                <span className={`bpg-status bpg-status-${st.cls}`}><i/>{st.label}</span>
+                <div className="bpg-row-actions"><button type="button" className="bpg-icon bpg-view" aria-label="Deschide testul" title="Deschide testul" disabled={version==null} onClick={()=>openEditor(item)}><Eye size={19}/><span>Deschide</span></button>{canManage&&<button type="button" className="bpg-icon" aria-label="Mai multe acțiuni" aria-expanded={menuId===key} onClick={e=>toggleMenu(e,key)}><MoreHorizontal size={21}/></button>}</div>
+                {menuId===key&&canManage&&menuPosition&&createPortal(<div className="bpg-menu" ref={menuPanel} style={{position:"fixed",...menuPosition}}>
+                  <button type="button" disabled={version==null} onClick={()=>{closeMenu();openEditor(item);}}><Pencil size={16}/> {statusOf(item)==="DRAFT"?"Editează":"Vizualizează"}</button>
+                  {statusOf(item)==="PUBLISHED"&&version!=null&&<button type="button" onClick={()=>{closeMenu();navigate(`/testare/${encodeURIComponent(version)}/editare?mod=atribuire`);}}><Users size={16}/> Atribuie</button>}
+                  <button type="button" disabled={version==null} onClick={()=>{closeMenu();setReportTest(String(version));setReportPage(1);ctx.changeTab("reports");}}><BarChart3 size={16}/> Rezultate</button>
+                  {canDelete&&item.id!=null&&<button type="button" className="bpg-danger" onClick={()=>{closeMenu();setDeleteTarget({id:item.id,title:item.title});}}>Arhivează testul</button>}
+                </div>,document.body)}
+              </article>;
             })}
-            {!recent.length && (
-              <p className="pt-dashboard-muted">Nu există încă rezultate personale.</p>
-            )}
-            <button type="button" className="pt-dashboard-all" onClick={() => setTab("results")}>
-              Vezi rezultatele mele <ArrowRight size={17} />
-            </button>
+            {!visible.length&&<p className="bpg-empty">{allTests.length ? "Nu există teste pentru filtrele selectate." : "Nu există încă teste."}</p>}
+          </div>
+          <TestingPagination page={page} pages={pages} onChange={goPage} label="Paginare teste recente" />
+        </section>
+        <aside className="bpg-aside">
+          <section className="bpg-card bpg-performance"><header className="bpg-card-head"><div><h2>Performanța testării</h2><p>Rezultatele evaluate</p></div><BarChart3 size={21}/></header>
+            <div className="bpg-rate"><div className="bpg-ring" style={{background:donutBackground}}><div><strong>{rate==null?"—":`${Math.round(rate)}%`}</strong><small>Promovare</small></div></div><div className="bpg-legend"><div><span><i className="bpg-green"/>Promovate</span><b>{passedCount??"—"}</b></div><div><span><i className="bpg-orange"/>Nepromovate</span><b>{failedCount??"—"}</b></div></div></div>
+            {rate==null&&<p className="bpg-empty">Rata este indisponibilă până la evaluarea rezultatelor.</p>}
+            <button type="button" className="bpg-outline bpg-full" onClick={()=>{setReportTest("all");setReportPage(1);ctx.changeTab("reports");}}>Vezi rezultatele <ArrowRight size={17}/></button>
           </section>
-          <section className="pt-dashboard-card pt-results-card">
-            <div className="pt-dashboard-section-title">
-              <BarChart3 className="pt-section-blue" size={26} />
-              <h2>Statistici rezultate</h2>
-            </div>
-            <div className="pt-dashboard-rate">
-              <div
-                className={`pt-dashboard-donut ${chartRate == null ? "pt-donut-empty" : ""}`}
-                style={{
-                  "--pt-rate": `${chartRate ?? 0}%`,
-                  backgroundImage: chartRate == null ? "none" : donutBackground,
-                  backgroundColor: chartRate == null ? donutBackground : "transparent",
-                }}
-              >
-                <strong>{chartRate == null ? "—" : `${Math.round(chartRate)}%`}</strong>
-                <small>
-                  Rată de
-                  <br />
-                  promovare
-                </small>
-              </div>
-              <div className="pt-results-legend">
-                <p>
-                  <span className="pt-legend-dot pt-dot-green" />
-                  Promovați <strong>{passedCount ?? "—"}</strong>
-                </p>
-                <p>
-                  <span className="pt-legend-dot pt-dot-orange" />
-                  Nepromovați <strong>{failedCount ?? "—"}</strong>
-                </p>
-                <p>
-                  <span className="pt-legend-dot pt-dot-purple" />
-                  Finalizate <strong>{totalCompleted ?? "—"}</strong>
-                </p>
-                <p className="pt-legend-total">
-                  <span className="pt-legend-dot pt-dot-slate" />
-                  Evaluate <strong>{evaluated ?? "—"}</strong>
-                </p>
-              </div>
-            </div>
-            {chartRate == null && (
-              <p className="pt-dashboard-muted">
-                {dashboardMetricsError
-                  ? "Statisticile sunt momentan indisponibile."
-                  : "Rata de promovare este disponibilă după evaluarea rezultatelor."}
-              </p>
-            )}
-          </section>
+          {canManage&&<section className="bpg-card bpg-quick"><header className="bpg-card-head"><div><h2>Acces rapid</h2><p>Administrarea testării</p></div></header>{[["assignments","Atribuiri",Users],["attempts","Încercări și evaluări",ClipboardCheck],["bank","Bancă de întrebări",Layers3]].map(([id,label,Icon])=><button key={id} type="button" onClick={()=>ctx.changeTab(id)}><Icon size={20}/><span>{label}</span><ChevronRight size={17}/></button>)}</section>}
         </aside>
       </div>
     </div>

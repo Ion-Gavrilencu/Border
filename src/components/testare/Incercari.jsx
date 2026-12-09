@@ -1,23 +1,17 @@
 import React, { useMemo, useState } from "react";
 import {
-  Activity,
-  BarChart3,
   CalendarDays,
-  Check,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   ClipboardCheck,
   Clock3,
   Eye,
   Hourglass,
-  RefreshCw,
   RotateCcw,
   Search,
-  Users,
   XCircle,
 } from "lucide-react";
 import "./Incercari.css";
+import { TestingStats, TestingPagination } from "./TestingUI";
 import IntegrityReport, { integrityMatches } from "./IntegrityReport";
 
 const FINISHED = ["SUBMITTED", "EXPIRED", "FINISHED", "COMPLETED"];
@@ -71,25 +65,8 @@ const durationOf = (r) => {
   }
   return "—";
 };
-const Spark = ({ color = "blue" }) => (
-  <svg className={`pt-ia-spark pt-ia-spark-${color}`} viewBox="0 0 66 35" aria-hidden="true">
-    <path
-      d="M1 28 C11 12 17 32 27 20 S39 8 45 13 S57 5 65 3"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.5"
-      strokeLinecap="round"
-    />
-    <path
-      d="M1 28 C11 12 17 32 27 20 S39 8 45 13 S57 5 65 3 V35 H1 Z"
-      fill="currentColor"
-      opacity=".08"
-    />
-  </svg>
-);
-
 export default function Incercari({ ctx }) {
-  const { attemptRows = [], attemptLoading, attemptError, loadAttempts, navigate, openFinishedAttempt } = ctx;
+  const { attemptRows = [], attemptLoading, attemptError, navigate, openFinishedAttempt } = ctx;
   const [query, setQuery] = useState("");
   const [testFilter, setTestFilter] = useState("all");
   const [userFilter, setUserFilter] = useState("all");
@@ -108,32 +85,9 @@ export default function Incercari({ ctx }) {
       passed,
       failed,
       running,
-      unknown: rows.length - evaluated.length - running,
       rate: evaluated.length ? Math.round((passed * 100) / evaluated.length) : null,
     };
   }, [rows]);
-  // Segmentele reprezintă toate încercările, fără valori fictive.
-  // Ordinea corespunde legendei: promovate, nepromovate, active, neevaluate.
-  const donutBackground = useMemo(() => {
-    if (summary.total === 0) return "#e2e8f9";
-
-    const segments = [
-      [summary.passed, "#08a349"],
-      [summary.failed, "#e65d19"],
-      [summary.running, "#813cff"],
-      [Math.max(0, summary.unknown), "#e2e8f9"],
-    ];
-    let cursor = 0;
-    const stops = [];
-    for (const [count, color] of segments) {
-      if (count <= 0) continue;
-      const start = (cursor / summary.total) * 100;
-      cursor += count;
-      const end = (cursor / summary.total) * 100;
-      stops.push(`${color} ${start}% ${end}%`);
-    }
-    return `conic-gradient(from -90deg, ${stops.join(", ")})`;
-  }, [summary]);
 
   const tests = useMemo(
     () =>
@@ -175,10 +129,6 @@ export default function Incercari({ ctx }) {
   const pages = Math.max(1, Math.ceil(filtered.length / 6));
   const safePage = Math.min(page, pages);
   const visible = filtered.slice((safePage - 1) * 6, safePage * 6);
-  const recent = useMemo(
-    () => [...rows].sort((a, b) => new Date(dateOf(b) || 0) - new Date(dateOf(a) || 0)).slice(0, 4),
-    [rows],
-  );
   const reset = () => {
     setQuery("");
     setTestFilter("all");
@@ -225,37 +175,11 @@ export default function Incercari({ ctx }) {
   ];
   return (
     <div className="pt-ia-page">
+      <TestingStats items={cards.map(({ title, value, icon, color, extra }) => ({ label: title, value, Icon: icon, tone: color, detail: extra }))} />
       <div className="pt-ia-layout">
         <main className="pt-ia-main">
-          <section className="pt-ia-panel pt-ia-overview">
-            <div className="pt-ia-heading">
-              <span className="pt-ia-heading-icon">
-                <Activity size={24} />
-              </span>
-              <div>
-                <h2>Încercări</h2>
-                <p>Toate încercările de susținere a testelor de către utilizatori</p>
-              </div>
-            </div>
-            <div className="pt-ia-stats">
-              {cards.map(({ title, value, icon: Icon, color, extra }) => (
-                <div className={`pt-ia-stat pt-ia-${color}`} key={title}>
-                  <span className="pt-ia-stat-icon">
-                    <Icon size={27} />
-                  </span>
-                  <div className="pt-ia-stat-copy">
-                    <span>{title}</span>
-                    <div className="pt-ia-stat-number">
-                      <strong>{value}</strong>
-                      {extra && <em>{extra}</em>}
-                    </div>
-                  </div>
-                  <Spark color={color} />
-                </div>
-              ))}
-            </div>
-          </section>
           <section className="pt-ia-panel pt-ia-data">
+            <div className="pt-ia-section-head"><div><h2>Istoricul încercărilor</h2><p>Consultă rezultatele și evenimentele de integritate.</p></div><span>{filtered.length} din {rows.length} încercări</span></div>
             <div className="pt-ia-filters">
               <label className="pt-ia-search">
                 <Search size={19} />
@@ -460,139 +384,12 @@ export default function Incercari({ ctx }) {
                     Afișează {visible.length ? (safePage - 1) * 6 + 1 : 0} –{" "}
                     {Math.min(safePage * 6, filtered.length)} din {filtered.length} încercări
                   </span>
-                  <div className="pt-ia-pages">
-                    <button
-                      disabled={safePage <= 1}
-                      onClick={() => setPage(safePage - 1)}
-                      aria-label="Pagina precedentă"
-                    >
-                      <ChevronLeft size={18} />
-                    </button>
-                    {Array.from({ length: pages }, (_, i) => i + 1)
-                      .filter(
-                        (n) => pages <= 6 || n === 1 || n === pages || Math.abs(n - safePage) <= 1,
-                      )
-                      .map((n, i, arr) => (
-                        <React.Fragment key={n}>
-                          {i > 0 && n - arr[i - 1] > 1 && <span>…</span>}
-                          <button
-                            className={n === safePage ? "active" : ""}
-                            onClick={() => setPage(n)}
-                            aria-label={`Pagina ${n}`}
-                            aria-current={n === safePage ? "page" : undefined}
-                          >
-                            {n}
-                          </button>
-                        </React.Fragment>
-                      ))}
-                    <button
-                      disabled={safePage >= pages}
-                      onClick={() => setPage(safePage + 1)}
-                      aria-label="Pagina următoare"
-                    >
-                      <ChevronRight size={18} />
-                    </button>
-                  </div>
+                  <TestingPagination page={safePage} pages={pages} onChange={setPage} label="Paginare încercări" />
                 </div>
               </>
             )}
           </section>
         </main>
-        <aside className="pt-ia-aside">
-          <section className="pt-ia-panel pt-ia-results">
-            <h3>
-              <BarChart3 size={23} /> Rezultate încercări
-            </h3>
-            <div className="pt-ia-result-body">
-              <div
-                className="pt-ia-donut"
-                style={{
-                  backgroundImage: summary.total > 0 ? donutBackground : "none",
-                  backgroundColor: summary.total > 0 ? "transparent" : donutBackground,
-                }}
-                role="img"
-                aria-label={`Rezultate: ${summary.passed} promovate, ${summary.failed} nepromovate, ${summary.running} în desfășurare${summary.unknown ? `, ${summary.unknown} neevaluate` : ""}. Rată de promovare: ${summary.rate == null ? "indisponibilă" : `${summary.rate}%`}.`}
-              >
-                <div>
-                  <strong>{summary.rate == null ? "—" : `${summary.rate}%`}</strong>
-                  <small>Rată de promovare</small>
-                </div>
-              </div>
-              <div className="pt-ia-legend">
-                <p>
-                  <i className="green" />
-                  Promovate <strong>{summary.passed}</strong>
-                </p>
-                <p>
-                  <i className="red" />
-                  Nepromovate <strong>{summary.failed}</strong>
-                </p>
-                <p>
-                  <i className="purple" />
-                  În desfășurare <strong>{summary.running}</strong>
-                </p>
-                <p className="total">
-                  Total încercări <strong>{summary.total}</strong>
-                </p>
-              </div>
-            </div>
-            {summary.unknown > 0 && (
-              <p className="pt-ia-note">
-                {summary.unknown} încercări fără rezultat de promovare confirmat.
-              </p>
-            )}
-          </section>
-          <section className="pt-ia-panel pt-ia-activity">
-            <h3>
-              <Clock3 size={23} /> Activitate recentă
-            </h3>
-            {recent.length ? (
-              recent.map((r, i) => {
-                const p = passedOf(r);
-                return (
-                  <button
-                    key={`${r.version_id ?? "v"}-${r.attempt_id ?? r.id ?? i}`}
-                    className="pt-ia-activity-row"
-                    onClick={() => open(r)}
-                    disabled={(r.attempt_id ?? r.id) == null}
-                  >
-                    <span
-                      className={`pt-ia-activity-icon ${p === true ? "green" : p === false ? "red" : "purple"}`}
-                    >
-                      {p === true ? (
-                        <Check size={19} />
-                      ) : p === false ? (
-                        <XCircle size={19} />
-                      ) : (
-                        <Hourglass size={19} />
-                      )}
-                    </span>
-                    <span className="pt-ia-activity-copy">
-                      <strong>{nameOf(r)}</strong>{" "}
-                      {active(r) ? "a început testul" : "a susținut testul"}
-                      <small>{r.test_title || "Test profesional"}</small>
-                    </span>
-                    <time>{timeLabel(dateOf(r))}</time>
-                  </button>
-                );
-              })
-            ) : (
-              <p className="pt-ia-note">Nu există activitate înregistrată.</p>
-            )}
-            <button
-              type="button"
-              className="pt-ia-all"
-              onClick={() => {
-                reset();
-                document
-                  .querySelector(".pt-ia-data")
-                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
-              }}
-            >
-              Vezi toate încercările →
-            </button>
-          </section>
-        </aside>
       </div>
     </div>
   );

@@ -4,7 +4,9 @@ import { MediaPicker } from "../testare/TestMedia";
 import "./Intrebari.css";
 import React, { useState } from "react";
 import {
-  SlidersHorizontal,
+  ListChecks,
+  Upload,
+  FileQuestion,
   Database,
   Save,
   Search,
@@ -94,7 +96,6 @@ export default function Intrebari({
   removeQuestion,
 }) {
   const [menuId, setMenuId] = useState(null);
-  const [formatByQuestion, setFormatByQuestion] = useState({});
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [savingBank, setSavingBank] = useState(false);
@@ -124,7 +125,6 @@ export default function Intrebari({
 
   const currentType = selectedQuestion ? getType(selectedQuestion, questionType) : "single";
 
-  const format = formatByQuestion[selectedQuestion?.id] || (selectedQuestion?.answers?.some(a => a.mediaId) ? "visual" : selectedQuestion?.mediaIds?.length ? "comparison" : "text");
 
   const counts = {
     single: 0,
@@ -311,17 +311,19 @@ export default function Intrebari({
     return questionValid(question);
   };
 
+  const visibleCount = questions.filter(q => String(q.text || "").toLowerCase().includes(search.trim().toLowerCase()) && (statusFilter === "all" || isQuestionValid(q) === (statusFilter === "valid"))).length;
+  const distribution = [["single", "Un singur răspuns"], ["multiple", "Răspuns multiplu"], ["truefalse", "Adevărat sau fals"], ["ordering", "Ordonare"], ...Object.entries(typeLabels).map(([k,v]) => [k.toLowerCase(),v])].filter(([key], i, all) => counts[key] > 0 && all.findIndex(([k]) => k === key) === i);
   return (
     <section className="pte-questions-workspace">
       <div className="pte-questions-toolbar">
         <div className="pte-questions-title">
           <span className="pte-section-icon pte-section-icon-blue">
-            <SlidersHorizontal size={27} />
+            <ListChecks size={24} />
           </span>
 
           <div>
-            <h2>Întrebări ({total})</h2>
-            <p>Compune, verifică și reutilizează întrebările testului.</p>
+            <h2>Întrebările testului</h2>
+            <p>Creează și verifică întrebările care vor fi incluse în test.</p>
           </div>
         </div>
 
@@ -346,14 +348,14 @@ export default function Intrebari({
               })
             }
           >
-            <Download size={17} />
+            <Upload size={17} />
             Importă întrebări
           </button>
 
           <button
             type="button"
             className="pte-btn pte-btn-light"
-            disabled={!onExportQuestions}
+            disabled={!onExportQuestions || !total}
             onClick={() => onExportQuestions?.(questions)}
           >
             <Download size={17} />
@@ -363,7 +365,7 @@ export default function Intrebari({
           <button
             type="button"
             className="pte-btn pte-btn-light"
-            disabled={!onPreview}
+            disabled={!onPreview || !total}
             onClick={() => onPreview?.(form)}
           >
             <Play size={17} />
@@ -393,8 +395,14 @@ export default function Intrebari({
           </strong>
         </div>
       </div>
-      <div className="pte-questions-columns">
+      {total === 0 ? <div className="pte-q-empty-state">
+        <span className="pte-q-empty-icon"><FileQuestion size={32} /></span>
+        <h3>Începe să construiești testul</h3>
+        <p>Folosește „Adaugă întrebare” pentru a crea una nouă, „Importă întrebări” pentru un fișier sau biblioteca de mai sus pentru întrebări existente.</p>
+        
+      </div> : <div className="pte-questions-columns">
         <div className="pte-questions-left">
+          <div className="pte-q-list-heading"><h3>Lista întrebărilor</h3><span>{visibleCount} din {total}</span></div>
           <div className="pte-question-filters">
             <label>
               <Search size={17} />
@@ -416,9 +424,7 @@ export default function Intrebari({
             </select>
           </div>
           <div className="pte-question-list" aria-label="Lista întrebărilor">
-            {total === 0 && (
-              <p className="pte-empty">Nu ai adăugat încă întrebări. Apasă „Adaugă întrebare”.</p>
-            )}
+            {visibleCount === 0 && <div className="pte-q-filter-empty"><p>Nu există întrebări care corespund filtrelor.</p><button type="button" className="pte-btn pte-btn-light" onClick={()=>{setSearch("");setStatusFilter("all");}}>Resetează filtrele</button></div>}
 
             {questions.map((question, index) => {
               if (
@@ -564,63 +570,15 @@ export default function Intrebari({
             })}
           </div>
 
-          <section className="pte-question-stats">
-            <h3>
-              <BarChart3 size={23} />
-              Statistici întrebări
-            </h3>
-
-            <div className="pte-question-stats-content">
-              <div
-                className="pte-stats-donut"
-                style={{
-                  "--single": `${total ? (counts.single / total) * 100 : 0}%`,
-                  "--multiple": `${total ? ((counts.single + counts.multiple) / total) * 100 : 0}%`,
-                  "--truefalse": `${total ? ((counts.single + counts.multiple + counts.truefalse) / total) * 100 : 0}%`,
-                }}
-              >
-                <div>
-                  <strong>{total}</strong>
-                  <span>Întrebări</span>
-                </div>
-              </div>
-
-              <div className="pte-stats-legend">
-                {[
-                  ["single", "Un singur răspuns"],
-                  ["multiple", "Răspuns multiplu"],
-                  ["truefalse", "Adevărat sau fals"],
-                  ["ordering", "Ordonare"],
-                  ...Object.entries(typeLabels).map(([k,v])=>[k.toLowerCase(),v]),
-                ].map(([key, label]) => {
-                  const count = counts[key];
-
-                  const percentage = total ? Math.round((count / total) * 100) : 0;
-
-                  return (
-                    <div key={key}>
-                      <span className={`pte-dot ${key}`} />
-
-                      {label}
-
-                      <strong>
-                        {count} ({percentage}%)
-                      </strong>
-                    </div>
-                  );
-                })}
-
-                <div className="pte-stats-total">
-                  Total <strong>{total}</strong>
-                </div>
-              </div>
-            </div>
-          </section>
+          <details className="pte-question-stats pte-q-distribution">
+            <summary><BarChart3 size={19}/> Distribuția întrebărilor <span>{distribution.length} tipuri</span></summary>
+            <div className="pte-q-bars">{distribution.map(([key,label]) => <div key={key} className="pte-q-bar-row"><div><span>{label}</span><strong>{counts[key]} ({Math.round(counts[key]/total*100)}%)</strong></div><progress max={total} value={counts[key]} aria-label={label}/></div>)}</div>
+          </details>
         </div>
 
         <div className="pte-question-editor">
           {!selectedQuestion ? (
-            <p className="pte-empty">Selectează o întrebare din listă sau adaugă una nouă.</p>
+            <div className="pte-q-editor-empty"><Pencil size={28}/><h3>Selectează o întrebare</h3><p>Alege o întrebare din listă pentru a o edita.</p></div>
           ) : (
             <>
               <div className="pte-question-editor-head">
@@ -656,6 +614,7 @@ export default function Intrebari({
                 </div>
               </div>
 
+              <div className="pte-q-editor-step"><span>1</span><div><h4>Enunțul întrebării</h4><p>Scrie cerința. Dacă este necesar, atașează imagini pentru identificare sau comparație.</p></div></div>
               <Field label="Textul întrebării" required>
                 <textarea
                   rows={2}
@@ -665,29 +624,37 @@ export default function Intrebari({
                       text: event.target.value,
                     })
                   }
-                  placeholder="Introdu textul întrebării..."
+                  placeholder="Ex.: Care dintre imaginile de mai jos prezintă un filigran?"
                 />
               </Field>
 
-              {!isInteractive(currentType)&&<div className="bt-editor-format">
-                <strong>Formatul întrebării</strong>
-                <div className="bt-format-grid" role="group" aria-label="Formatul întrebării">
-                  {[["text","Text clasic","Întrebare și variante text"],["comparison","Imagine / comparație","Una sau mai multe imagini în enunț"],["visual","Variante vizuale","Răspunsuri cu imagini sau mixte"]].map(([id,title,description]) => <button key={id} type="button" aria-pressed={format===id} onClick={()=>setFormatByQuestion(old=>({...old,[selectedQuestion.id]:id}))}><strong>{title}</strong><small>{description}</small></button>)}
-                </div>
-                <small>Formatul controlează editorul; imaginile existente nu sunt șterse la schimbare.</small>
-              </div>}
-              <MediaPicker key={selectedQuestion.id} ids={selectedQuestion.mediaIds || []} max={currentType==="hotspot"?1:6} label={currentType==="hotspot"?"Imagine pentru Hotspot":"Imagini pentru enunț"} forceOpen={format==="comparison"||currentType==="hotspot"} onChange={mediaIds=>updateQuestion(selectedIndex,q=>({mediaIds,...(currentType==="hotspot"&&q.mediaIds?.[0]!==mediaIds[0]?{interactiveConfig:{...(q.interactiveConfig||defaultConfig("HOTSPOT")),zones:[]}}:{})}))}/>
-              <div className="pte-fields two">
+              <MediaPicker key={selectedQuestion.id} ids={selectedQuestion.mediaIds || []} max={currentType==="hotspot"?1:6} label={currentType==="hotspot"?"Imagine pentru Hotspot":"Adaugă imagini la enunț (opțional)"} forceOpen={currentType==="hotspot"} onChange={mediaIds=>updateQuestion(selectedIndex,q=>({mediaIds,...(currentType==="hotspot"&&q.mediaIds?.[0]!==mediaIds[0]?{interactiveConfig:{...(q.interactiveConfig||defaultConfig("HOTSPOT")),zones:[]}}:{})}))}/>
+              <div className="pte-q-editor-step"><span>2</span><div><h4>Tipul răspunsului și punctajul</h4><p>Alege cum răspunde participantul și câte puncte valorează întrebarea.</p></div></div>
+              <div className="pte-fields two pte-q-scoring">
                 <Field label="Tipul răspunsului">
                   <select value={currentType} onChange={(event) => {
                     if(!isInteractive(currentType) && event.target.value === "truefalse" && displayedAnswers.some(a=>a.mediaId || a.text?.trim()) && !window.confirm("Variantele actuale vor fi înlocuite cu Adevărat și Fals. Continui?")) return;
                     changeType(event.target.value);
                   }}>
-                    <option value="single">Un singur răspuns corect</option>
-                    <option value="multiple">Mai multe răspunsuri corecte</option>
-                    <option value="truefalse">Adevărat sau fals</option>
-                    <option value="ordering">Ordonare elemente</option>
-                    {Object.entries(typeLabels).map(([key,label])=><option key={key} value={key.toLowerCase()}>{label}</option>)}
+                    <optgroup label="Întrebări obiective">
+                      <option value="single">Un singur răspuns corect</option>
+                      <option value="multiple">Mai multe răspunsuri corecte</option>
+                      <option value="truefalse">Adevărat sau fals</option>
+                    </optgroup>
+                    <optgroup label="Întrebări practice și vizuale">
+                      <option value="hotspot">Hotspot — selectare zonă</option>
+                      <option value="matching">Asociere elemente</option>
+                      <option value="case_study">Studiu de caz</option>
+                    </optgroup>
+                    <optgroup label="Răspunsuri scrise">
+                      <option value="short_text">Răspuns scurt</option>
+                      <option value="free_text">Răspuns liber</option>
+                    </optgroup>
+                    {['ordering', 'drag_drop', 'scenario'].includes(currentType) && (
+                      <optgroup label="Tip anterior — compatibilitate">
+                        <option value={currentType}>{currentType === 'ordering' ? 'Ordonare elemente' : typeLabels[currentType.toUpperCase()]}</option>
+                      </optgroup>
+                    )}
                   </select>
                 </Field>
 
@@ -707,6 +674,7 @@ export default function Intrebari({
                 </Field>
               </div>
 
+              <div className="pte-q-editor-step"><span>3</span><div><h4>Configurarea răspunsurilor</h4><p>{isInteractive(currentType)?"Completează configurația specifică tipului ales.":currentType === "ordering" ? "Aranjează elementele în ordinea corectă." : currentType === "multiple" ? "Bifează toate variantele corecte. Poți folosi text, imagini sau ambele." : "Selectează varianta corectă folosind cercul din stânga."}</p></div></div>
               {isInteractive(currentType)?<InteractiveEditor key={`${selectedQuestion.id}-${currentType}`} question={selectedQuestion} onChange={patch=>updateQuestion(selectedIndex,patch)}/>:<div className="pte-answer-editor">
                 <h4>
                   {currentType === "truefalse"
@@ -715,6 +683,7 @@ export default function Intrebari({
                   <b>*</b>
                 </h4>
 
+                {currentType !== "truefalse" && <p className="pte-q-answer-help">Poți adăuga text, o imagine sau ambele la fiecare variantă.</p>}
                 {displayedAnswers.map((answer, index) => (
                   <div
                     key={index}
@@ -770,7 +739,7 @@ export default function Intrebari({
                       placeholder={`Varianta ${index + 1}`}
                     />
 
-                    {currentType !== "truefalse" && <MediaPicker key={`${selectedQuestion.id}-${index}`} ids={answer.mediaId?[answer.mediaId]:[]} label="Imagine opțională" forceOpen={format==="visual"} onChange={ids=>updateQuestion(selectedIndex,q=>({answers:q.answers.map((a,i)=>i===index?{...a,mediaId:ids[0]||null,text:a.text || (ids.length?`Varianta ${index+1}`:"")}:a)}))}/>}
+                    {currentType !== "truefalse" && <MediaPicker key={`${selectedQuestion.id}-${index}`} ids={answer.mediaId?[answer.mediaId]:[]} label="Adaugă imagine la răspuns (opțional)" onChange={ids=>updateQuestion(selectedIndex,q=>({answers:q.answers.map((a,i)=>i===index?{...a,mediaId:ids[0]||null,text:a.text || (ids.length?`Varianta ${index+1}`:"")}:a)}))}/>}
                     </div>
                     {currentType === "ordering" ? <div><button type="button" disabled={index===0} onClick={()=>reorderAnswers(index,index-1)} aria-label="Mută în sus">↑</button><button type="button" disabled={index===displayedAnswers.length-1} onClick={()=>reorderAnswers(index,index+1)} aria-label="Mută în jos">↓</button></div> : answer.correct && <span className="pte-correct-label">Răspuns corect</span>}
 
@@ -801,6 +770,7 @@ export default function Intrebari({
                 )}
               </div>}
 
+              <div className="pte-q-editor-step"><span>4</span><div><h4>Explicație și referință</h4><p>Opțional, justifică răspunsul și indică sursa sau temeiul juridic.</p></div></div>
               <div className="pte-explanation">
                 <button
                   type="button"
@@ -866,7 +836,7 @@ export default function Intrebari({
             </>
           )}
         </div>
-      </div>
+      </div>}
     </section>
   );
 }

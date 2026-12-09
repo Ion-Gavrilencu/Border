@@ -951,3 +951,46 @@
  .pt-bank .pt-bank-filters { flex-wrap:wrap; }
 }
 @media(prefers-reduced-motion:reduce) { .pt-bank *,.pt-bank *::before,.pt-bank *::after { animation-duration:.01ms!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }
+
+/* Global bank management: compact, responsive, accessible controls. */
+.pt-bank:not(.pt-bank-embedded) { gap: 16px; border-radius: 16px; }
+.pt-bank .pt-bank-metrics > div { background: #f7f9fc; padding: 12px 16px; }
+.pt-bank .pt-bank-actions { gap: 8px; }
+.pt-bank .pt-bank-actions .pt-bank-primary { background: #4055df; }
+.pt-bank .pt-bank-tabs { display:flex; gap:4px; padding:4px; border-radius:12px; background:#e8edf5; }
+.pt-bank .pt-bank-tabs button { border:0; min-height:36px; background:transparent; box-shadow:none; }
+.pt-bank .pt-bank-tabs button[aria-pressed=true] { background:white; color:#334bc5; box-shadow:0 1px 4px #142a4520; }
+.pt-bank .pt-bank-bulk { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 12px; background:#f7f9fc; border:1px solid var(--qb-line); border-radius:12px; }
+.pt-bank .pt-bank-bulk label { display:flex; align-items:center; gap:8px; font-weight:650; }
+.pt-bank .pt-bank-bulk-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; flex:1 1 100%; border-top:1px solid var(--qb-line); padding-top:10px; }
+.pt-bank .pt-bank-bulk-actions strong { margin-right:auto; color:#344bc5; }
+.pt-bank .pt-bank-danger { color:#b91c1c; border-color:#fecaca; }
+.pt-bank .pt-bank-danger:hover:not(:disabled) { background:#fef2f2; border-color:#fca5a5; }
+.pt-bank .pt-bank-list article { padding:14px; box-shadow:none; }
+.pt-bank .pt-bank-list article > input[type=checkbox], .pt-bank-bulk input[type=checkbox] { width:19px; height:19px; flex:none; accent-color:#4055df; cursor:pointer; margin-top:4px; }
+.pt-bank .pt-bank-card-content { gap:6px; }
+.pt-bank .pt-bank-card-actions { align-self:flex-start; flex-wrap:nowrap; max-width:none; }
+.pt-bank .pt-bank-menu { position:relative; flex:none; }
+.pt-bank .pt-bank-menu summary { display:grid; place-items:center; width:40px; height:40px; list-style:none; cursor:pointer; border:1px solid var(--qb-line); border-radius:10px; color:#244477; background:white; }
+.pt-bank .pt-bank-menu summary::-webkit-details-marker { display:none; }
+.pt-bank .pt-bank-menu summary:focus-visible { outline:3px solid #4b83ce; outline-offset:2px; }
+.pt-bank .pt-bank-menu[open] { z-index:5; }
+.pt-bank .pt-bank-menu-panel { position:absolute; right:0; top:calc(100% + 5px); width:190px; display:grid; gap:4px; padding:6px; border:1px solid var(--qb-line); border-radius:12px; background:white; box-shadow:0 8px 24px #15264a20; }
+.pt-bank .pt-bank-menu-panel button { justify-content:flex-start; width:100%; border-color:transparent; }
+@container (max-width:650px) {
+  .pt-bank .pt-bank-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .pt-bank .pt-bank-metrics > div:last-child { grid-column:1/-1; }
+  .pt-bank .pt-bank-metrics > div { padding:10px; gap:8px; }
+  .pt-bank .pt-bank-metric-icon { width:34px; height:34px; flex:none; }
+  .pt-bank .pt-bank-list article { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px; }
+  .pt-bank .pt-bank-list article:not(:has(>input[type=checkbox])) { grid-template-columns:minmax(0,1fr); }
+  .pt-bank .pt-bank-card-actions { grid-column:1/-1; justify-content:flex-end; width:100%; border-top:1px solid #edf1f7; padding-top:8px; }
+  .pt-bank .pt-bank-card-actions button,.pt-bank .pt-bank-menu summary { min-height:44px; }
+  .pt-bank .pt-bank-tabs { flex:1 1 100%; }
+  .pt-bank .pt-bank-tabs button { flex:1; }
+  .pt-bank .pt-bank-bulk > button { flex:1 1 100%; }
+  .pt-bank .pt-bank-bulk-actions > button { flex:1 1 110px; }
+  .pt-bank .pt-bank-bulk-actions > strong { flex-basis:100%; }
+  .pt-bank .pt-bank-actions .pt-bank-primary { flex-basis:100%; }
+  .pt-bank .pt-bank-footer { justify-content:space-between; }
+}

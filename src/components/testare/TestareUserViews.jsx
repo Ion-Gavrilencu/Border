@@ -9,7 +9,6 @@ import {
   Eye,
   Filter,
   Hourglass,
-  Layers3,
   ListChecks,
   Play,
   Search,
@@ -18,6 +17,7 @@ import {
 } from "lucide-react";
 
 import "./TestareUserViews.css";
+import { TestingStats, TestingPagination } from "./TestingUI";
 
 const FINISHED_STATUSES = new Set(["SUBMITTED", "EXPIRED", "FINISHED", "COMPLETED"]);
 
@@ -131,6 +131,8 @@ export default function TestareUserViews({
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [query, filter, mode]);
 
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -212,7 +214,7 @@ export default function TestareUserViews({
 
       return {
         item,
-        state: passed === true ? "passed" : passed === false ? "failed" : "unknown",
+        state: item.manual_pending ? "unknown" : passed === true ? "passed" : passed === false ? "failed" : "unknown",
       };
     });
   }, [completed]);
@@ -221,7 +223,7 @@ export default function TestareUserViews({
     const source = isResults ? resultRows : decorated;
     const normalizedQuery = query.trim().toLocaleLowerCase("ro");
 
-    return source.filter(({ item, state }) => {
+    const filtered = source.filter(({ item, state }) => {
       const title = String(getTitle(item)).toLocaleLowerCase("ro");
 
       const matchesSearch = title.includes(normalizedQuery);
@@ -229,11 +231,18 @@ export default function TestareUserViews({
 
       return matchesSearch && matchesFilter;
     });
+    if (isResults) return filtered.sort((a, b) => (Date.parse(dateOf(b.item)) || 0) - (Date.parse(dateOf(a.item)) || 0));
+    const priority = { progress: 0, pending: 1, waiting: 2, scheduled: 3, finished: 4, expired: 5 };
+    return filtered.sort((a, b) => (priority[a.state] ?? 9) - (priority[b.state] ?? 9) || (Date.parse(b.item.assigned_at) || 0) - (Date.parse(a.item.assigned_at) || 0));
   }, [isResults, resultRows, decorated, query, filter]);
 
-  const knownResults = completed.filter((item) => passOf(item) !== null);
+  const pageCount = Math.max(1, Math.ceil(rows.length / 6));
+  const currentPage = Math.min(page, pageCount);
+  const visibleRows = rows.slice((currentPage - 1) * 6, currentPage * 6);
 
-  const grades = completed.map(scoreOf).filter((value) => value !== null);
+  const knownResults = completed.filter((item) => !item.manual_pending && passOf(item) !== null);
+
+  const grades = completed.filter((item) => item.show_grade !== false && !item.manual_pending && item.grading_mode !== "percent").map(scoreOf).filter((value) => value !== null);
 
   const durations = completed.map(elapsedSecondsOf).filter((value) => value !== null && value >= 0);
 
@@ -282,6 +291,12 @@ export default function TestareUserViews({
           tone: "violet",
         },
         {
+          icon: Clock3,
+          value: decorated.filter((item) => item.state === "pending").length,
+          label: "De susținut",
+          tone: "blue",
+        },
+        {
           icon: Play,
           value: decorated.filter((item) => item.state === "progress").length,
           label: "În desfășurare",
@@ -296,48 +311,8 @@ export default function TestareUserViews({
       ];
 
   return (
-    <div className="ptuv">
-      {!isResults && (
-        <div className="ptuv-hero">
-          <span className="ptuv-hero-icon">
-            <ClipboardList size={34} />
-          </span>
-
-          <div>
-            <h2>Testele mele</h2>
-            <p>Aici găsești toate testele care ți-au fost atribuite.</p>
-          </div>
-
-          <div className="ptuv-hero-stats">
-            {stats.map(({ icon: Icon, value, label, tone }) => (
-              <div className="ptuv-hero-stat" key={label}>
-                <span className={`ptuv-small-icon ${tone}`}>
-                  <Icon size={22} />
-                </span>
-                <strong>{value}</strong>
-                <small>{label}</small>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {isResults && (
-        <div className="ptuv-stats">
-          {stats.map(({ icon: Icon, value, label, tone }) => (
-            <div className="ptuv-stat" key={label}>
-              <span className={`ptuv-small-icon ${tone}`}>
-                <Icon size={25} />
-              </span>
-
-              <div>
-                <strong>{value}</strong>
-                <span>{label}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+    <div className={`ptuv ${isResults ? "ptuv-results" : "ptuv-assigned"}`}>
+      <TestingStats items={stats.map(({ icon, ...stat }) => ({ ...stat, Icon: icon }))} />
 
       <div className="ptuv-controls">
         <label className="ptuv-search">
@@ -384,6 +359,8 @@ export default function TestareUserViews({
         </label>
       </div>
 
+      {isResults && <div className="ptuv-list-heading"><h3>Istoricul rezultatelor</h3><span>{rows.length} din {completed.length} evaluări</span></div>}
+      {!isResults && <div className="ptuv-list-heading"><h3>{filter === "all" ? "Testele atribuite" : "Teste filtrate"}</h3><span>{rows.length} din {decorated.length} evaluări</span></div>}
       <div className="ptuv-cards">
         {rows.length === 0 ? (
           <div className="ptuv-no-results">
@@ -394,7 +371,7 @@ export default function TestareUserViews({
             <span>Modifică termenul de căutare sau filtrul.</span>
           </div>
         ) : (
-          rows.map(
+          visibleRows.map(
             ({ item, versionId, assignmentId, done = [], exhausted = false, state }, index) => {
               const isPassed = state === "passed";
               const isFailed = state === "failed";
@@ -444,17 +421,10 @@ export default function TestareUserViews({
 
                   <div className="ptuv-card-main">
                     <h3>{getTitle(item)}</h3>
-                    {item?.assignment_id != null && (
-                      <span className="ptuv-assignment-reference">Evaluarea nr. {item.assignment_id}</span>
-                    )}
+
 
                     <div className="ptuv-chips">
-                      {item?.version_number != null && (
-                        <span>
-                          <Layers3 size={15} />
-                          Versiunea {item.version_number}
-                        </span>
-                      )}
+                      
 
                       {!isResults && item?.assigned_at && (
                         <span>
@@ -463,14 +433,14 @@ export default function TestareUserViews({
                         </span>
                       )}
 
-                      {duration !== null && (
+                      {!isResults && duration !== null && (
                         <span>
                           <Clock3 size={15} />
                           {duration} min
                         </span>
                       )}
 
-                      {questionCount !== null && (
+                      {!isResults && questionCount !== null && (
                         <span>
                           <ListChecks size={15} />
                           {formatQuestions(questionCount)}
@@ -487,10 +457,12 @@ export default function TestareUserViews({
                         : (available || until) && (
                             <span>
                               <CalendarDays size={15} />
-                              Disponibil: {available ?? "—"} – {until ?? "—"}
+                              {isResults ? "Disponibil" : "Perioada"}: {available ?? "—"} – {until ?? "—"}
                             </span>
                           )}
                     </div>
+                    {isResults && (item.assignment_id != null || item.version_number != null) && <details className="ptuv-assignment-details"><summary>Detalii evaluare</summary><div>{item.assignment_id != null && <span>Evaluarea nr. {item.assignment_id}</span>}{item.version_number != null && <span>Versiunea {item.version_number}</span>}</div></details>}
+                    {!isResults && <details className="ptuv-assignment-details"><summary>Detalii evaluare</summary><div>{item.assignment_id != null && <span>Evaluarea nr. {item.assignment_id}</span>}{item.version_number != null && <span>Versiunea {item.version_number}</span>}</div></details>}
                   </div>
 
                   <div className={`ptuv-status ptuv-status-${state}`}>
@@ -516,7 +488,7 @@ export default function TestareUserViews({
                   {isResults && (
                     <div className="ptuv-grade">
                       <small>
-                        {item.show_grade === false
+                        {item.manual_pending ? "În evaluare" : item.show_grade === false
                           ? "Rezultat ascuns"
                           : item.grading_mode === "percent"
                             ? "Procent"
@@ -524,7 +496,7 @@ export default function TestareUserViews({
                       </small>
 
                       <strong>
-                        {item.show_grade === false
+                        {item.manual_pending || item.show_grade === false
                           ? "—"
                           : item.grading_mode === "percent"
                             ? numberOrNull(item.percentage) === null
@@ -534,7 +506,7 @@ export default function TestareUserViews({
                               ? "—"
                               : grade.toFixed(2)}
 
-                        {item.show_grade !== false &&
+                        {!item.manual_pending && item.show_grade !== false &&
                           item.grading_mode !== "percent" &&
                           grade !== null &&
                           maxGrade !== null && <em> / {maxGrade}</em>}
@@ -610,6 +582,7 @@ export default function TestareUserViews({
           )
         )}
       </div>
+      <TestingPagination page={currentPage} pages={pageCount} onChange={setPage} label={isResults ? "Paginare rezultate" : "Paginare teste"} />
     </div>
   );
 }

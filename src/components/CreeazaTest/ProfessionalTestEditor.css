@@ -1288,3 +1288,88 @@
 
 .pte-page {max-width:1500px;width:100%;background:#f5f7fb;}
 .pte-page .pte-btn-primary {background:#2458a6;color:#fff;}
+
+/* Step 1 only: wider configuration panel, concise live summary. */
+.pte-page .pte-layout.pte-layout-details { grid-template-columns:minmax(0,1fr) minmax(245px,300px); gap:18px; }
+.pte-page .pte-layout-details .pte-aside { min-width:0; grid-template-columns:minmax(0,1fr); }
+.pte-page .pte-layout-details .pte-aside .pte-card { padding:16px; box-shadow:none; }
+.pte-page .pte-layout-details .pte-info > div { gap:10px; align-items:flex-start; }
+.pte-page .pte-layout-details .pte-info strong { min-width:0; text-align:right; overflow-wrap:anywhere; }
+@media(max-width:1100px) { .pte-page .pte-layout.pte-layout-details { grid-template-columns:minmax(0,1fr); } }
+
+/* BORDER V — navigation and configuration hierarchy */
+.pte-page .pte-topline { flex-direction:row; align-items:center; flex-wrap:wrap; gap:14px; }
+.pte-page .pte-back-button { display:inline-flex; justify-content:center; align-items:center; gap:8px; min-height:44px; padding:9px 15px; border:1px solid #d1dceb; border-radius:10px; background:#fff; color:#2458a6; font-size:13px; font-weight:700; box-shadow:0 2px 5px #172b4608; transition:background .15s,border-color .15s; }
+.pte-page .pte-back-button:hover { background:#edf4ff; border-color:#9bb7dc; }
+.pte-page .pte-topline > span { color:#52647b; font-size:11px; letter-spacing:.045em; }
+.pte-page .pte-header { margin:18px 0 20px; }
+.pte-page .pte-layout-details .pte-aside .pte-info > div { padding-block:9px; }
+.pte-page .pte-layout-details .pte-aside .pte-info { font-size:13px; }
+@media(max-width:700px) {
+ .pte-page .pte-topline { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+ .pte-page .pte-back-button { width:100%; min-height:44px; }
+ .pte-page .pte-header > .pte-btn { width:100%; min-height:44px; justify-content:center; }
+ .pte-page .pte-heading { min-width:0; gap:12px; }
+ .pte-page .pte-heading > div { min-width:0; }
+ .pte-page .pte-step strong { overflow-wrap:anywhere; }
+}
+
+/* BORDER V3 — consistent wizard navigation and action hierarchy. */
+.pte-page:not(.pte-readonly) {
+  --border:#dbe3ed; --ink:#172b46; --muted:#53657b; --blue:#2458a6;
+  background:#f4f6fa; padding:clamp(14px,2vw,28px); max-width:1540px;
+}
+.pte-page:not(.pte-readonly) .pte-heading h1 { font-size:clamp(25px,2.4vw,32px); line-height:1.2; font-weight:750; }
+.pte-page:not(.pte-readonly) .pte-heading p { font-size:14px; line-height:1.5; color:#53657b; }
+.pte-page:not(.pte-readonly) .pte-logo { width:54px;height:54px;flex:0 0 54px;border-radius:15px;background:linear-gradient(145deg,#3979d8,#214d98);box-shadow:0 4px 10px #2458a622; }
+.pte-page:not(.pte-readonly) .pte-topline {gap:12px;}
+.pte-page:not(.pte-readonly) .pte-topline > span {font-size:12px;font-weight:650;letter-spacing:.035em;}
+.pte-page:not(.pte-readonly) :is(.pte-btn,.pte-back-button) {min-height:46px;padding:11px 16px;border-radius:11px;font-size:14px;line-height:1.3;font-weight:650;box-shadow:0 1px 2px #172b4609;transition:background .16s,border-color .16s,box-shadow .16s;white-space:normal;text-align:center;}
+.pte-page:not(.pte-readonly) :is(.pte-btn-light,.pte-back-button) {background:#fff;border:1px solid #ccd8e7;color:#29496e;}
+.pte-page:not(.pte-readonly) :is(.pte-btn-light,.pte-back-button):hover:not(:disabled) {background:#edf4ff;border-color:#96b4da;color:#174b99;}
+.pte-page:not(.pte-readonly) .pte-btn-primary {background:#2458a6;border:1px solid #2458a6;color:#fff;box-shadow:0 3px 8px #2458a62b;}
+.pte-page:not(.pte-readonly) .pte-btn-primary:hover:not(:disabled) {background:#194683;border-color:#194683;}
+.pte-page:not(.pte-readonly) :is(.pte-btn,.pte-back-button,.pte-step):disabled {opacity:.5;cursor:not-allowed;box-shadow:none;}
+.pte-page:not(.pte-readonly) .pte-steps {padding:8px;gap:6px;border-radius:16px;margin-bottom:20px;}
+.pte-page:not(.pte-readonly) .pte-step {min-height:66px;gap:10px;padding:10px 12px;border:1px solid transparent;border-radius:11px;transition:background .16s,border-color .16s;}
+.pte-page:not(.pte-readonly) .pte-step:hover:not(:disabled):not(.active) {background:#f3f6fa;}
+.pte-page:not(.pte-readonly) .pte-step.active {background:#edf4ff;border-color:#c4d8f3;color:#2458a6;}
+.pte-page:not(.pte-readonly) .pte-step-number {width:36px;height:36px;font-size:15px;background:#f0f3f8;color:#566b83;border:1px solid #dbe3ed;}
+.pte-page:not(.pte-readonly) .pte-step.active .pte-step-number {background:#2458a6;color:#fff;border-color:#2458a6;}
+.pte-page:not(.pte-readonly) .pte-step.done:not(.active) .pte-step-number {background:#e8f5ed;color:#18764a;border-color:#bfdfca;}
+.pte-page:not(.pte-readonly) .pte-step strong {font-size:14px;line-height:1.3;}
+.pte-page:not(.pte-readonly) .pte-step small {font-size:12px;line-height:1.4;color:#53657b;}
+.pte-page:not(.pte-readonly) .pte-step-arrow {color:#93a3b7;}
+.pte-page:not(.pte-readonly) .pte-layout.pte-layout-details {grid-template-columns:minmax(0,1fr) minmax(260px,320px);gap:20px;}
+.pte-page .pte-layout-details .pte-aside .pte-card {padding:20px;border-radius:16px;box-shadow:0 2px 8px #172b4608;}
+.pte-page .pte-layout-details .pte-aside .pte-card-heading {gap:10px;margin-bottom:12px;padding-bottom:14px;}
+.pte-page .pte-layout-details .pte-aside .pte-card-heading h2 {font-size:16px;line-height:1.35;}
+.pte-page .pte-layout-details .pte-info > div {font-size:13px;line-height:1.45;padding:12px 0;border-color:#e7edf4;}
+.pte-page .pte-layout-details .pte-info span {color:#53657b;flex:1;min-width:0;}
+.pte-page .pte-layout-details .pte-info strong {color:#172b46;font-weight:650;max-width:58%;}
+.pte-page:not(.pte-readonly) .pte-footer {padding:14px 18px;border-radius:15px;box-shadow:0 2px 10px #172b460a;flex-wrap:wrap;gap:12px;}
+.pte-page:not(.pte-readonly) .pte-footer-actions {margin-left:auto;flex-wrap:wrap;min-width:0;}
+@media(min-width:1101px) { .pte-page .pte-layout-details .pte-aside {position:sticky;top:20px;align-self:start;} }
+@media(max-width:1100px) { .pte-page:not(.pte-readonly) .pte-layout.pte-layout-details {grid-template-columns:minmax(0,1fr);} }
+@media(max-width:700px) {
+ .pte-page:not(.pte-readonly) {padding:12px 10px 24px;}
+ .pte-page:not(.pte-readonly) .pte-header {gap:14px;margin:16px 0;}
+ .pte-page:not(.pte-readonly) .pte-logo {width:46px;height:46px;flex-basis:46px;}
+ .pte-page:not(.pte-readonly) .pte-steps {gap:4px;padding:5px;}
+ .pte-page:not(.pte-readonly) .pte-step {padding:8px 3px;gap:6px;min-height:72px;}
+ .pte-page:not(.pte-readonly) .pte-step strong {font-size:11px;}
+ .pte-page:not(.pte-readonly) .pte-step-number {width:30px;height:30px;font-size:13px;}
+ .pte-page:not(.pte-readonly) .pte-footer {padding:12px;}
+ .pte-page:not(.pte-readonly) .pte-footer-actions {margin-left:0;width:100%;}
+ .pte-page:not(.pte-readonly) .pte-footer .pte-btn {width:100%;}
+}
+@media(max-width:390px) { .pte-page:not(.pte-readonly) .pte-footer-actions {grid-template-columns:minmax(0,1fr);} }
+
+/* Integrated wizard header: identity and navigation share one row. */
+.pte-page:not(.pte-readonly) .pte-header-integrated { display:flex; align-items:center; justify-content:space-between; gap:20px; margin:0 0 20px; }
+.pte-page .pte-header-integrated .pte-heading { flex:1 1 auto; min-width:0; }
+.pte-page .pte-header-eyebrow { display:block; margin-bottom:5px; font-size:11px; line-height:1.4; font-weight:700; letter-spacing:.045em; color:#53657b; }
+.pte-page .pte-header-actions { display:flex; align-items:center; gap:10px; flex:0 0 auto; }
+.pte-page:not(.pte-readonly) .pte-header-actions > button { display:inline-flex; align-items:center; justify-content:center; gap:8px; margin:0; white-space:nowrap; }
+@media(max-width:1050px) { .pte-page:not(.pte-readonly) .pte-header-integrated { flex-wrap:wrap; } .pte-page .pte-header-actions { margin-left:auto; } }
+@media(max-width:700px) { .pte-page:not(.pte-readonly) .pte-header-integrated { flex-direction:column; align-items:stretch; gap:14px; } .pte-page .pte-header-actions { width:100%; margin:0; flex-direction:column; } .pte-page:not(.pte-readonly) .pte-header-actions > button { width:100%; } }

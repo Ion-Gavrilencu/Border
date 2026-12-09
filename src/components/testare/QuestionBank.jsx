@@ -22,6 +22,8 @@ import {
   Eye,
   Shuffle,
   Save,
+  Trash2,
+  MoreVertical,
 } from "lucide-react";
 import Swal from "sweetalert2";
 import { toast } from "sonner";
@@ -55,6 +57,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
     [loadError, setLoadError] = useState(""),
     [editing, setEditing] = useState(null),
     [picked, setPicked] = useState({}),
+    [managed, setManaged] = useState([]),
     [counts, setCounts] = useState({}),
     [reload, setReload] = useState(0);
   const rootRef = useRef(null);
@@ -157,6 +160,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
       if (!result.isConfirmed) return;
       await api.post(`${endpoint}/${item.id}/archive`, { archived: !item.archived_at });
       setPicked({});
+      setManaged(old=>old.filter(id=>id!==item.id));
       toast.success(
         item.archived_at ? "Întrebarea a fost reactivată." : "Întrebarea a fost arhivată.",
       );
@@ -230,6 +234,26 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
       setCounts({});
     });
   const selected = Object.values(picked);
+  const eligibleManagement = data.items.filter(i=>i.can_edit);
+  const toggleManagementPage = () => setManaged(old=>{
+    const ids=eligibleManagement.map(i=>i.id);
+    return ids.every(id=>old.includes(id)) ? old.filter(id=>!ids.includes(id)) : [...new Set([...old,...ids])];
+  });
+  const selectAllManagement = () => run(async()=>{
+    const {data:r}=await api.get(`${endpoint}/selection`,{params:{q,category:filter,archived}});
+    setManaged(r.ids);
+    toast.info(`${r.ids.length} întrebări selectate pentru administrare.`);
+  });
+  const manage = (action,ids=managed) => run(async()=>{
+    if(!ids.length)return;
+    const verb={delete:'Șterge definitiv',archive:'Arhivează',restore:'Reactivează'}[action];
+    const result=await Swal.fire({title:`${verb} ${ids.length} întrebări?`,text:action==='delete'?'Operațiunea este ireversibilă. Întrebările utilizate în instruire sau cu dependențe sunt protejate.':'Testele existente nu sunt modificate.',icon:action==='delete'?'warning':'question',showCancelButton:true,confirmButtonText:verb,cancelButtonText:'Anulează',confirmButtonColor:action==='delete'?'#b91c1c':undefined});
+    if(!result.isConfirmed)return;
+    const {data:r}=await api.post(`${endpoint}/bulk`,{ids,action});
+    setManaged(old=>old.filter(id=>!ids.includes(id)));
+    setPicked({});
+    toast.success(`${r.affected} întrebări procesate.`);
+  });
   const activeTotal = data.categories.reduce((n, c) => n + Number(c.count || 0), 0);
   const types = {
     single: "Un singur răspuns",
@@ -261,7 +285,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
           </span>
           <div>
             <h3>Banca globală de întrebări</h3>
-            <p>Organizează și reutilizează întrebările profesionale în orice test.</p>
+            <p>{onAdd ? "Selectează întrebări existente pentru acest test." : "Organizează și reutilizează întrebările profesionale în orice test."}</p>
           </div>
         </div>
         {onAdd && (
@@ -273,7 +297,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
       {onAdd && (
         <div className="pt-bank-bridge">
           <span>
-            <ListChecks size={17} /> {currentQuestions.length} întrebări în ciornă
+            <ListChecks size={17} /> Întrebările testului
           </span>
           <button
             type="button"
@@ -282,7 +306,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
             }
             onClick={copyCurrent}
           >
-            <Save size={16} /> Salvează în bancă
+            <Save size={16} /> Salvează toate întrebările valide în bancă
           </button>
           <small>Transferul creează copii independente.</small>
         </div>
@@ -313,12 +337,12 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                 <ListChecks size={21} />
               </span>
               <div>
-                <small>{onAdd ? "Selectate" : "Rezultate găsite"}</small>
-                <strong>{onAdd ? selected.length : loading ? "—" : data.total}</strong>
+                <small>{onAdd ? "Selectate" : "Selectate pentru administrare"}</small>
+                <strong>{onAdd ? selected.length : managed.length}</strong>
               </div>
             </div>
           </div>
-          <div className="pt-bank-tools pt-bank-actions">
+          {!onAdd && <div className="pt-bank-tools pt-bank-actions">
             <button
               className="pt-bank-primary"
               type="button"
@@ -354,7 +378,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
             >
               <RefreshCw size={16} /> Actualizează
             </button>
-          </div>
+          </div>}
           {error && (
             <p role="alert" className="pt-bank-error">
               {error}
@@ -417,10 +441,25 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                       setEditing(x=>({...x,question:{...x.question,type,interactiveConfig:isInteractive(type)?defaultConfig(type):null,answers:isInteractive(type)?[]:type==="truefalse"?[{text:"Adevărat",correct:true},{text:"Fals",correct:false}]:isInteractive(x.question.type)||x.question.type==="truefalse"?blank().answers:x.question.answers.map((a,i,all)=>({...a,correct:type==="ordering"?true:type==="multiple"?a.correct:i===Math.max(0,all.findIndex(v=>v.correct))}))}}));
                     }}
                   >
-                    <option value="single">Un răspuns</option>
-                    <option value="multiple">Multiplu</option>
-                    <option value="truefalse">Adevărat / Fals</option>
-                    <option value="ordering">Ordonare</option>{Object.entries(typeLabels).map(([k,v])=><option key={k} value={k.toLowerCase()}>{v}</option>)}
+                    <optgroup label="Întrebări obiective">
+                      <option value="single">Un singur răspuns corect</option>
+                      <option value="multiple">Mai multe răspunsuri corecte</option>
+                      <option value="truefalse">Adevărat sau fals</option>
+                    </optgroup>
+                    <optgroup label="Întrebări practice și vizuale">
+                      <option value="hotspot">Hotspot — selectare zonă</option>
+                      <option value="matching">Asociere elemente</option>
+                      <option value="case_study">Studiu de caz</option>
+                    </optgroup>
+                    <optgroup label="Răspunsuri scrise">
+                      <option value="short_text">Răspuns scurt</option>
+                      <option value="free_text">Răspuns liber</option>
+                    </optgroup>
+                    {['ordering', 'drag_drop', 'scenario'].includes(editing.question.type) && (
+                      <optgroup label="Tip anterior — compatibilitate">
+                        <option value={editing.question.type}>{editing.question.type === 'ordering' ? 'Ordonare elemente' : typeLabels[editing.question.type.toUpperCase()]}</option>
+                      </optgroup>
+                    )}
                   </select>
                 </label>
                 <label>
@@ -539,44 +578,41 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                 placeholder="Caută întrebare sau referință..."
                 aria-label="Caută întrebări"
                 maxLength={120}
+                disabled={busy}
                 value={q}
                 onChange={(e) => {
                   setQ(e.target.value);
+                  setManaged([]);
                   setPage(1);
                 }}
               />
             </label>
             <select
               aria-label="Categorie"
+              disabled={busy}
               value={filter}
               onChange={(e) => {
                 setFilter(e.target.value);
+                setManaged([]);
                 setPage(1);
               }}
             >
               <option value="">Toate categoriile</option>
-              {data.categories.map((c) => (
+              {(data.filterCategories || data.categories).map((c) => (
                 <option key={c.category}>{c.category}</option>
               ))}
             </select>
-            <label className="pt-bank-archive-toggle">
-              <input
-                type="checkbox"
-                checked={archived}
-                onChange={(e) => {
-                  setArchived(e.target.checked);
-                  setPage(1);
-                  setPicked({});
-                }}
-              />{" "}
-              Arhivate
-            </label>
+            <div className="pt-bank-tabs" role="group" aria-label="Stare întrebări">
+              {[false,true].map(value=><button key={String(value)} type="button" aria-pressed={archived===value} disabled={busy} onClick={()=>{setArchived(value);setFilter("");setPage(1);setPicked({});setManaged([]);}}>{value?"Arhivate":"Active"}</button>)}
+            </div>
             <button
               type="button"
+              disabled={busy}
               onClick={() => {
                 setQ("");
                 setFilter("");
                 setArchived(false);
+                setManaged([]);
                 setPage(1);
                 setPicked({});
               }}
@@ -625,11 +661,21 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
               </button>
             )}
           </div>
+          {!onAdd && <div className="pt-bank-bulk" aria-busy={busy}>
+            <label><input type="checkbox" checked={eligibleManagement.length>0&&eligibleManagement.every(i=>managed.includes(i.id))} disabled={busy||loading||!!loadError||!eligibleManagement.length} onChange={toggleManagementPage}/> Selectează pagina</label>
+            <button type="button" disabled={busy||loading||!!loadError} onClick={selectAllManagement}>Selectează toate rezultatele editabile</button>
+            {!!managed.length && <div className="pt-bank-bulk-actions"><strong>{managed.length} selectate</strong>
+              <button type="button" disabled={busy||loading} onClick={()=>manage(archived?'restore':'archive')}><Archive size={16}/>{archived?'Reactivează':'Arhivează'}</button>
+              <button type="button" className="pt-bank-danger" disabled={busy||loading} onClick={()=>manage('delete')}><Trash2 size={16}/> Șterge</button>
+              <button type="button" disabled={busy} onClick={()=>setManaged([])}>Deselectează</button>
+            </div>}
+          </div>}
           <div className="pt-bank-list" aria-busy={loading}>
             {!loading &&
               !loadError &&
               data.items.map((item) => (
-                <article key={item.id} className={picked[item.id] ? "is-selected" : ""}>
+                <article key={item.id} className={(onAdd ? picked[item.id] : managed.includes(item.id)) ? "is-selected" : ""}>
+                  {!onAdd && <input aria-label="Selectează pentru administrare" type="checkbox" disabled={!item.can_edit||busy} checked={managed.includes(item.id)} onChange={e=>setManaged(old=>e.target.checked?[...new Set([...old,item.id])]:old.filter(id=>id!==item.id))}/>}
                   {onAdd && !archived && (
                     <input
                       aria-label="Selectează întrebarea"
@@ -688,6 +734,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                     >
                       <Eye size={16} /> {expanded[item.id] ? "Ascunde" : "Detalii"}
                     </button>
+                    {!onAdd && <details className="pt-bank-menu"><summary aria-label="Mai multe acțiuni"><MoreVertical size={18}/></summary><div className="pt-bank-menu-panel">
                     {!item.archived_at && (
                       <button
                         type="button"
@@ -723,6 +770,8 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                         <Archive size={16} /> {item.archived_at ? "Reactivează" : "Arhivează"}
                       </button>
                     )}
+                    {!onAdd && item.can_edit && <button type="button" className="pt-bank-danger" disabled={busy} onClick={()=>manage('delete',[item.id])}><Trash2 size={16}/> Șterge definitiv</button>}
+                    </div></details>}
                   </div>
                 </article>
               ))}
@@ -751,17 +800,9 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                   <p>
                     {q || filter || archived
                       ? "Modifică filtrele pentru a găsi întrebări."
-                      : "Adaugă prima întrebare sau importă un fișier JSON pentru a începe."}
+                      : onAdd ? "Creează întrebări în test și salvează-le în bancă sau deschide modulul Banca de întrebări pentru administrare." : "Adaugă o întrebare sau importă un fișier JSON folosind bara de acțiuni."}
                   </p>
-                  {!q && !filter && !archived && (
-                    <button
-                      type="button"
-                      className="pt-bank-primary"
-                      onClick={() => setEditing({ category: category || "", question: blank() })}
-                    >
-                      <Plus size={17} /> Adaugă prima întrebare
-                    </button>
-                  )}
+
                 </div>
               )
             )}

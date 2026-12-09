@@ -2151,10 +2151,11 @@ const attemptReview = asyncRoute(async (req, res) => {
 
   const reveal = !a.manual_pending && (
     a.reveal_answers === "AFTER_SUBMISSION" ||
+    (a.reveal_answers === "MANUAL" && a.answers_authorized_at != null) ||
     (a.reveal_answers === "AFTER_DEADLINE" &&
       a.available_until &&
       new Date(a.available_until).getTime() <= Date.now()));
-  // NEVER și MANUAL rămân închise; MANUAL necesită un mecanism separat de autorizare.
+  // MANUAL requires explicit authorization per attempt.
   const questions = await attemptQuestionList(pool, a, reveal);
   // Explicațiile nu sunt afișate dacă setarea este dezactivată, chiar după dezvăluire.
   if (!a.show_explanations || !reveal) {
@@ -2216,6 +2217,7 @@ const attemptReview = asyncRoute(async (req, res) => {
       title: a.title,
     },
     reveal_answers: reveal,
+    awaiting_answer_authorization: a.reveal_answers === "MANUAL" && !a.answers_authorized_at,
     questions: items,
   });
 });
@@ -2316,7 +2318,7 @@ const managerAttemptReview = asyncRoute(async (req, res) => {
   const authorized = await finalizeExpiredForManager(id, req);
   if (!authorized) return fail(res, 404, "Lucrarea nu există sau accesul este interzis.");
   const result = await pool.query(
-    `SELECT a.*, t.title, t.created_by, t.archived_at, (COALESCE(a.applied_integrity_policy,CASE WHEN v.monitor_tabs THEN 'AUTO_FINISH' ELSE 'OFF' END) <> 'OFF') AS monitor_tabs, COALESCE(a.applied_warning_limit,v.tab_warning_limit) AS tab_warning_limit, a.applied_integrity_policy AS integrity_policy
+    `SELECT a.*, v.reveal_answers, t.title, t.created_by, t.archived_at, (COALESCE(a.applied_integrity_policy,CASE WHEN v.monitor_tabs THEN 'AUTO_FINISH' ELSE 'OFF' END) <> 'OFF') AS monitor_tabs, COALESCE(a.applied_warning_limit,v.tab_warning_limit) AS tab_warning_limit, a.applied_integrity_policy AS integrity_policy
      FROM professional_test_attempts a
      JOIN professional_test_versions v ON v.id=a.version_id
      JOIN professional_tests t ON t.id=v.test_id
@@ -2365,6 +2367,9 @@ const managerAttemptReview = asyncRoute(async (req, res) => {
       grade: a.grade,
       passed: a.passed,
       manual_pending: a.manual_pending,
+      reveal_policy: a.reveal_answers,
+      answers_authorized_at: a.answers_authorized_at,
+      answers_authorized_by: a.answers_authorized_by,
       earned_points: a.earned_points,
       total_points: a.total_points,
       title: a.title,
@@ -2384,6 +2389,23 @@ const managerAttemptReview = asyncRoute(async (req, res) => {
       };
     }),
   });
+});
+
+const authorizeAttemptAnswers = asyncRoute(async (req,res) => {
+  const id = integer(req.params.attemptId);
+  if (!id) return fail(res,400,"ID invalid.");
+  if (!isManager(req)) return fail(res,403,"Acces interzis.");
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    const r = await c.query(`SELECT a.*, t.created_by, v.reveal_answers FROM professional_test_attempts a JOIN professional_test_versions v ON v.id=a.version_id JOIN professional_tests t ON t.id=v.test_id WHERE a.id=$1 FOR UPDATE OF a`,[id]);
+    const a = r.rows[0];
+    if (!a || !canManage(req,a)) { await c.query("ROLLBACK"); return fail(res,404,"Lucrare indisponibilă."); }
+    if (!['SUBMITTED','EXPIRED'].includes(a.status) || a.manual_pending || a.reveal_answers !== 'MANUAL') { await c.query("ROLLBACK"); return fail(res,409,"Autorizarea este permisă doar pentru încercări finalizate și evaluate, cu politica manuală."); }
+    const result = await c.query(`UPDATE professional_test_attempts SET answers_authorized_at=COALESCE(answers_authorized_at,now()), answers_authorized_by=CASE WHEN answers_authorized_at IS NULL THEN $2 ELSE answers_authorized_by END WHERE id=$1 RETURNING answers_authorized_at,answers_authorized_by`,[id,req.user.id]);
+    await c.query("COMMIT");
+    res.json(result.rows[0]);
+  } catch(e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
 });
 
 const gradeManualAttempt = asyncRoute(async (req,res)=>{
@@ -3009,6 +3031,7 @@ module.exports = {
   managerResults,
   managerAttemptReview,
   gradeManualAttempt,
+  authorizeAttemptAnswers,
   listVersionAssignments,
   createGroup,
   addGroupMember,

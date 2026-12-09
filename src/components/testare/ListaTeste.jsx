@@ -7,8 +7,6 @@ import {
   Grid2X2,
   List,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Eye,
   Pencil,
   MoreHorizontal,
@@ -28,6 +26,7 @@ import {
   ArchiveRestore,
 } from "lucide-react";
 import { createPortal } from "react-dom";
+import { TestingStats, TestingPagination } from "./TestingUI";
 import "./ListaTeste.css";
 
 const text = (value) => String(value ?? "").toLocaleLowerCase("ro-RO");
@@ -277,10 +276,6 @@ export default function ListaTeste({ ctx = {} }) {
   const canOpen = (item) =>
     item.archived_at ? typeof openHistory === "function" : typeof openEditor === "function" &&
     (typeof versionIdOf !== "function" || versionIdOf(item) != null);
-  const pageButtons = Array.from(
-    { length: Math.min(5, pages) },
-    (_, i) => Math.max(1, Math.min(safePage - 2, pages - 4)) + i,
-  ).filter((p) => p <= pages);
   const renderRow = (item, index) => {
     const state = statusOf(item, now);
     const StateIcon = stateIcons[state];
@@ -397,58 +392,38 @@ export default function ListaTeste({ ctx = {} }) {
   return (
     <section className="lt-page" aria-label="Gestionarea testelor">
       <header className="lt-header">
-        <div className="lt-header-title">
-          <span className="lt-header-icon">
-            <ListChecks size={27} />
-          </span>
-          <div>
-            <h2>Teste</h2>
-            <p>Gestionarea tuturor testelor din platformă</p>
-          </div>
+        <div className="lt-archive-tabs" aria-label="Filtru arhivare">
+          {[{id:"active", label:"Nearhivate", count:managed.length}, {id:"archived", label:"Arhivate", count:archived.length}].map(option => (
+            <button key={option.id} type="button" aria-pressed={archiveView === option.id} onClick={() => { setArchiveView?.(option.id); reset(); }}>
+              {option.id === "archived" ? <Archive size={17}/> : <ListChecks size={17}/>} {option.label} <span>{option.count}</span>
+            </button>
+          ))}
         </div>
         <div className="lt-view-switch">
           <button
             type="button"
-            className={view === "list" ? "is-active" : ""}
+            aria-pressed={view === "list"} className={view === "list" ? "is-active" : ""}
             onClick={() => changeView("list")}
           >
             <List size={19} /> Listă
           </button>
           <button
             type="button"
-            className={view === "cards" ? "is-active" : ""}
+            aria-pressed={view === "cards"} className={view === "cards" ? "is-active" : ""}
             onClick={() => changeView("cards")}
           >
             <Grid2X2 size={19} /> Carduri
           </button>
         </div>
       </header>
-      <div className="lt-archive-tabs" aria-label="Filtru arhivare">
-        {[{id:"active", label:"Nearhivate", count:managed.length}, {id:"archived", label:"Arhivate", count:archived.length}].map(option => (
-          <button key={option.id} type="button" aria-pressed={archiveView === option.id} onClick={() => { setArchiveView?.(option.id); reset(); }}>
-            {option.id === "archived" ? <Archive size={17}/> : <ListChecks size={17}/>} {option.label} <span>{option.count}</span>
-          </button>
-        ))}
-      </div>
-      {archiveView === "active" && <div className="lt-stat-grid">
-        {[
-          { label: "Total teste", value: stats.total, Icon: Layers3, tone: "blue" },
-          { label: "Teste active", value: stats.active, Icon: Play, tone: "purple" },
-          { label: "Teste programate", value: stats.scheduled, Icon: ClipboardList, tone: "sky" },
-          { label: "Teste finalizate", value: stats.finished, Icon: CircleCheck, tone: "green" },
-        ].map(({ label, value, Icon, tone }) => (
-          <div className={`lt-stat lt-stat-${tone}`} key={label}>
-            <span className="lt-stat-icon">
-              <Icon size={28} />
-            </span>
-            <span className="lt-stat-copy">
-              <span>{label}</span>
-              <strong>{value}</strong>
-            </span>
-          </div>
-        ))}
-      </div>}
+      {archiveView === "active" && <TestingStats items={[
+        { label: "Total teste", value: stats.total, Icon: Layers3 },
+        { label: "Teste active", value: stats.active, Icon: Play },
+        { label: "Teste programate", value: stats.scheduled, Icon: CalendarDays },
+        { label: "Teste finalizate", value: stats.finished, Icon: CircleCheck, tone: "green" },
+      ]}/>}
       <div className="lt-content">
+        <div className="lt-content-heading"><h2>{archiveView === "archived" ? "Teste arhivate" : "Lista testelor"}</h2><span>{filtered.length} din {tests.length} teste</span></div>
         <div className="lt-filters">
           <label className="lt-search">
             <Search size={21} />
@@ -511,7 +486,7 @@ export default function ListaTeste({ ctx = {} }) {
             </select>
             <ChevronDown size={16} />
           </label>
-          <button className="lt-reset" type="button" onClick={reset}>
+          <button className="lt-reset" type="button" onClick={reset} disabled={!search && status === "all" && category === "all" && period === "all" && sort === "newest"}>
             <RefreshCw size={17} /> Resetează filtrele
           </button>
         </div>
@@ -546,6 +521,7 @@ export default function ListaTeste({ ctx = {} }) {
                 <h3>{titleOf(item)}</h3>
                 <p>{item.description || "Fără descriere"}</p>
                 <div className="lt-card-meta">
+                  <span><CalendarDays size={16}/>{periodOf(item)}</span>
                   <span>
                     <ListChecks size={16} />
                     {item.question_count ?? item.questions_count ?? "—"} întrebări
@@ -567,7 +543,7 @@ export default function ListaTeste({ ctx = {} }) {
                 >
                   {item.archived_at ? "Consultă rezultatele" : "Deschide testul"} <Eye size={17} />
                 </button>
-                {canDelete && <button className="lt-open lt-archive-action" type="button" onClick={() => setDeleteTarget(item)}>
+                {canDelete && typeof setDeleteTarget === "function" && <button className="lt-open lt-archive-action" type="button" onClick={() => setDeleteTarget(item)}>
                   {item.archived_at ? <ArchiveRestore size={17}/> : <Archive size={17}/>} {item.archived_at ? "Restaurează testul" : "Arhivează testul"}
                 </button>}
               </article>
@@ -603,35 +579,7 @@ export default function ListaTeste({ ctx = {} }) {
             Afișează {visible.length ? (safePage - 1) * pageSize + 1 : 0} –{" "}
             {Math.min(safePage * pageSize, filtered.length)} din {filtered.length} teste
           </span>
-          <nav className="lt-pagination" aria-label="Paginare teste">
-            <button
-              type="button"
-              aria-label="Pagina precedentă"
-              disabled={safePage <= 1}
-              onClick={() => changePage(safePage - 1)}
-            >
-              <ChevronLeft size={19} />
-            </button>
-            {pageButtons.map((p) => (
-              <button
-                type="button"
-                key={p}
-                className={safePage === p ? "is-active" : ""}
-                aria-current={safePage === p ? "page" : undefined}
-                onClick={() => changePage(p)}
-              >
-                {p}
-              </button>
-            ))}
-            <button
-              type="button"
-              aria-label="Pagina următoare"
-              disabled={safePage >= pages}
-              onClick={() => changePage(safePage + 1)}
-            >
-              <ChevronRight size={19} />
-            </button>
-          </nav>
+          <TestingPagination page={safePage} pages={pages} onChange={changePage} label="Paginare teste" />
         </footer>
       </div>
     </section>

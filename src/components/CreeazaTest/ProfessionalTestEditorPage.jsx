@@ -193,6 +193,8 @@ export default function ProfessionalTestEditorPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const assignmentOnly = searchParams.get("mod") === "atribuire";
+  const requestedType = searchParams.get("tip");
+  const initialAssignmentType = ["group", "individual", "all"].includes(requestedType) ? requestedType : "individual";
   const assignmentRequestKeys = useRef(new Map());
   const [initialData, setInitialData] = useState(null);
   const [readOnly, setReadOnly] = useState(false);
@@ -305,6 +307,7 @@ export default function ProfessionalTestEditorPage() {
       setVersionForImport(Number(testId));
       const mapped = mapForm(versionResponse.version, questionsResponse.questions || []);
       if (assignmentOnly) {
+        mapped.assignmentType = initialAssignmentType;
         const response = await getTestPreferences();
         const prefs = newTestDefaults(response?.preferences || {});
         for (const key of [
@@ -321,7 +324,7 @@ export default function ProfessionalTestEditorPage() {
     } catch (e) {
       setError(errorMessage(e));
     }
-  }, [testId, isNew, assignmentOnly, refreshGroups]);
+  }, [testId, isNew, assignmentOnly, initialAssignmentType, refreshGroups]);
   useEffect(() => {
     load();
   }, [load, reloadKey]);

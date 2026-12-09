@@ -51,7 +51,9 @@ import {
   getManagedTestResults,
   getVersionAssignments,
 } from "../services/professionalTestingService";
+import { TestingSectionPicker } from "../components/testare/TestingUI";
 import "./TestareProfesionala.css";
+import "../components/testare/TestingDesign.css";
 
 const rowsOf = (data, key) => {
   if (Array.isArray(data)) return data;
@@ -117,8 +119,15 @@ function TestareProfesionala() {
   const [reportSearch, setReportSearch] = useState("");
   const [reportTest, setReportTest] = useState("all");
   const [historyTestId, setHistoryTestId] = useState(null);
-  const [managerAttemptId,setManagerAttemptId]=useState(null);
-  useEffect(()=>{const id=new URLSearchParams(location.search).get('evaluare');if(canManage&&id&&/^[1-9]\d*$/.test(id)){setManagerAttemptId(id);setTab('attempts');}},[location.search,canManage]);
+  const reviewQuery = new URLSearchParams(location.search);
+  const reviewId = reviewQuery.get("evaluare");
+  const managerAttemptId = canManage && /^[1-9]\d*$/.test(reviewId || "") ? reviewId : null;
+  const reviewOrigin = reviewQuery.get("tab") === "reports" ? "reports" : "attempts";
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (["assigned", "results", "development"].includes(params.get("tab")) || (canManage && ["reports", "attempts"].includes(params.get("tab")))) setTab(params.get("tab"));
+    else if (managerAttemptId) setTab(reviewOrigin);
+  }, [location.search, canManage, managerAttemptId, reviewOrigin]);
   const [reportPage, setReportPage] = useState(1);
   const [assigned, setAssigned] = useState([]);
   const [results, setResults] = useState([]);
@@ -207,7 +216,7 @@ function TestareProfesionala() {
   };
   const changeTab = (id) => {
     setHistoryTestId(null);
-    if (id !== "assigned" && fromNotification) {
+    if ((id !== "assigned" && fromNotification) || ["reports", "attempts", "results", "development"].includes(new URLSearchParams(location.search).get("tab"))) {
       navigate("/testare", { replace: true });
     }
     setTab(id);
@@ -541,6 +550,7 @@ function TestareProfesionala() {
 
   const sectionCtx = {
     navigate,
+    changeTab,
     user,
     canManage,
     canDelete,
@@ -621,7 +631,7 @@ function TestareProfesionala() {
     load,
     openEditor,
     openAssignedTest,
-    openFinishedAttempt: (item)=>{const id=item?.attempt_id??item?.attempt?.id??item?.id;if(canManage&&id!=null)setManagerAttemptId(String(id));},
+    openFinishedAttempt: (item)=>{const id=item?.attempt_id??item?.attempt?.id??item?.id;if(canManage&&/^[1-9]\d*$/.test(String(id))) { const params=new URLSearchParams(); params.set("tab",tab==="reports"?"reports":"attempts"); params.set("evaluare",String(id)); navigate(`/testare?${params}`); }},
     finishedForVersion,
     confirmDelete,
     loadAttempts,
@@ -676,27 +686,18 @@ function TestareProfesionala() {
     groupAssigned,
   };
 
+  if (managerAttemptId) return <section className="pt-page pt-unified"><ManagerAttemptDialog key={managerAttemptId} attemptId={managerAttemptId} onClose={()=>{setTab(reviewOrigin);const params=new URLSearchParams(location.search);params.delete("evaluare");params.set("tab",reviewOrigin);navigate({pathname:location.pathname,search:`?${params.toString()}`},{replace:true});}} onGraded={async()=>{await load();await loadAttempts();}} origin={reviewOrigin}/></section>;
   return (
-    <section className="pt-page">
-      {canManage&&managerAttemptId&&<ManagerAttemptDialog attemptId={managerAttemptId} onClose={()=>setManagerAttemptId(null)} onGraded={async()=>{await load();await loadAttempts();}}/>}
+    <section className={`pt-page pt-unified ${tab === "dashboard" ? "pt-page-dashboard-v2" : ""}`}>
       <div className="pt-heading">
         <div className="pt-heading-copy">
           <span className="pt-eyebrow">
             <Sparkles size={14} /> BORDER / TESTARE PROFESIONALĂ
           </span>
           <div className="pt-heading-title">
-            <span className="pt-heading-emblem">
-              <GraduationCap size={34} />
-            </span>
             <div>
-              <h1>Testare</h1>
-              <p>
-                {tab === "results"
-                  ? "Rezultatele testelor finalizate, cu punctaj și detalii."
-                  : tab === "assigned"
-                    ? "Testele atribuite pentru tine. Parcurge instrucțiunile, rezolvă testele și vezi rezultatele."
-                    : "Creare teste, configurare, atribuire și analiză rezultate."}
-              </p>
+              <h1>{tabs.find(t => t.id === tab)?.label || "Testare profesională"}</h1>
+              <p>{({dashboard: "Administrarea testării profesionale", assigned: "Consultă testele atribuite și termenele de susținere.", results: "Consultă istoricul evaluărilor și performanța ta.", development: "Instruire, evaluare și progres bazat pe date reale."})[tab] || "Administrarea și configurarea testării profesionale."}</p>
             </div>
           </div>
         </div>
@@ -705,28 +706,23 @@ function TestareProfesionala() {
             className="pt-button pt-button-light"
             type="button"
             onClick={load}
+            aria-label="Actualizează"
             disabled={loading}
           >
-            <RefreshCw size={17} /> Actualizează
+            <RefreshCw size={17} /> <span>Actualizează</span>
           </button>
+          {["dashboard", "manage"].includes(tab) && canManage && <button type="button" className="pt-button pt-button-primary bpg-create" onClick={()=>navigate("/testare/nou/editare")}><Plus size={19}/> Creează test</button>}
         </div>
       </div>
 
       <div className="pt-panel">
-        <div className="pt-tabs" role="tablist" aria-label="Secțiuni testare profesională">
-          {tabs.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              className={`pt-tab ${tab === id ? "pt-tab-active" : ""}`}
-              onClick={() => changeTab(id)}
-            >
-              <Icon size={18} /> {label}
-            </button>
-          ))}
-        </div>
+        <nav className="bpg-nav" aria-label="Secțiuni testare profesională">
+          <div className="bpg-nav-main">
+            {tabs.filter(t=>["dashboard","assigned","results","development"].includes(t.id)).map(({id,label,icon:Icon})=><button key={id} type="button" aria-current={tab===id?"page":undefined} onClick={()=>changeTab(id)}><Icon size={17}/>{label}</button>)}
+          </div>
+          <TestingSectionPicker mobile label="Secțiune personală" items={tabs.filter(t=>["dashboard","assigned","results","development"].includes(t.id))} value={tab} onChange={changeTab}/>
+          {canManage && <TestingSectionPicker label="Administrare" items={tabs.filter(t=>["manage","attempts","assignments","reports","bank","settings"].includes(t.id))} value={tab} onChange={changeTab}/>}
+        </nav>
         {error && (
           <div className="pt-error" role="alert">
             {error}
@@ -986,38 +982,61 @@ function TestareProfesionala() {
 
       {integrityTarget && (
         <div className="pt-modal-backdrop">
-          <div
-            className="pt-modal"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="pt-integrity-title"
-          >
-            <div className="pt-modal-header">
-              <h2 id="pt-integrity-title">
-                <ShieldCheck size={22} /> Reguli de integritate
-              </h2>
+          <div className="pt-modal pt-exam-intro" role="dialog" aria-modal="true" aria-labelledby="pt-integrity-title" aria-describedby="pt-intro-description">
+            <header className="pt-intro-header">
+              <span className="pt-intro-emblem"><ShieldCheck size={25} /></span>
+              <div><h2 id="pt-integrity-title">Înainte de a începe testul</h2>
+                <p id="pt-intro-description">Citește regulile și modul de rezolvare a întrebărilor.</p></div>
+              <button type="button" className="pt-icon-button" aria-label="Închide" onClick={() => setIntegrityTarget(null)}><X size={20}/></button>
+            </header>
+            <div className="pt-intro-body">
+              <div className="pt-intro-test"><strong>{integrityTarget.title ?? integrityTarget.test_title ?? "Test profesional"}</strong>
+                {integrityTarget.duration_minutes != null && <span><Clock3 size={16}/> {integrityTarget.duration_minutes} minute</span>}
+              </div>
+              <section className="pt-intro-rules" data-policy={integrityTarget.integrity_policy}>
+                <h3><ShieldCheck size={19}/> Reguli de integritate</h3>
+                {integrityTarget.integrity_policy === "OFF" ? (
+                  <div className="pt-intro-policy"><strong>Ieșirea din pagină este permisă</strong><p>Poți schimba fila sau părăsi pagina și reveni la încercarea activă, cât timp mai ai timp disponibil. Nu se aplică avertismente sau finalizare automată pentru părăsirea paginii.</p></div>
+                ) : integrityTarget.integrity_policy === "MONITOR_ONLY" ? (
+                  <div className="pt-intro-policy"><strong>Monitorizare fără sancțiune automată</strong><p>Schimbarea filei sau părăsirea paginii poate fi înregistrată. Poți reveni la încercarea activă; aceste incidente nu finalizează automat testul.</p></div>
+                ) : integrityTarget.integrity_policy === "WARNING" ? (
+                  <div className="pt-intro-policy"><strong>Limită de avertismente: {integrityTarget.tab_warning_limit}</strong><p>Fiecare episod eligibil de părăsire a paginii, înregistrat de sistem, poate genera un avertisment. Poți continua după revenire până la limita configurată.</p><div className="pt-intro-threshold"><span><b>{integrityTarget.tab_warning_limit}</b> avertismente permise</span><span><b>{Number(integrityTarget.tab_warning_limit) + 1}</b> incidentul la care se finalizează testul</span></div><p>La depășirea limitei, încercarea se finalizează automat pe baza răspunsurilor salvate. Încercarea finalizată nu poate fi reluată.</p></div>
+                ) : integrityTarget.integrity_policy === "AUTO_FINISH" ? (
+                  <div className="pt-intro-policy"><strong>Finalizare automată de la primul incident</strong><p>Nu sunt permise părăsiri ale paginii. La primul incident eligibil, testul se finalizează automat pe baza răspunsurilor salvate. Reîncărcarea sau redeschiderea paginii de test poate, de asemenea, determina finalizarea. Încercarea finalizată nu poate fi reluată.</p></div>
+                ) : <p>Politica de integritate va fi verificată la pornirea testului.</p>}
+                <div className="pt-intro-rule-details">
+                  <div><strong>Ce înseamnă părăsirea paginii?</strong><p>Schimbarea filei, minimizarea browserului, trecerea în altă aplicație pe telefon, navigarea către altă pagină sau închiderea filei pot fi detectate drept incidente, în funcție de browser și de politica activă.</p></div>
+                  <div><strong>Întreruperea conexiunii sau a dispozitivului</strong><p>Pierderea internetului nu este, singură, un incident de părăsire. La revenire, sistemul verifică starea încercării; răspunsurile nesalvate pot fi pierdute. Cronometrul nu se oprește.</p></div>
+                  <div><strong>Inactivitate și expirarea timpului</strong><p>Dacă testul are activată finalizarea pentru inactivitate, acesta se poate încheia automat conform setării respective. La expirarea timpului, încercarea se încheie indiferent de politica de integritate.</p></div>
+                  <div><strong>După finalizare</strong><p>O nouă încercare este posibilă numai dacă regulile de reîncercare și atribuirea o permit. Incidentele înregistrate nu constituie, în sine, dovada unei fraude.</p></div>
+                </div>
+              </section>
+              <section aria-labelledby="pt-intro-types">
+                <h3 className="pt-intro-section-title" id="pt-intro-types"><ListChecks size={19}/> Cum răspunzi la întrebări</h3>
+                <p className="pt-intro-muted">În funcție de test, poți întâlni unul sau mai multe dintre tipurile următoare.</p>
+                <div className="pt-intro-types">
+                  {[
+                    ["Un singur răspuns corect", "Selectează o singură variantă, inclusiv dacă variantele sunt imagini."],
+                    ["Mai multe răspunsuri corecte", "Bifează toate variantele pe care le consideri corecte."],
+                    ["Adevărat sau fals", "Alege dacă afirmația prezentată este corectă sau greșită."],
+                    ["Hotspot — selectare zonă", "Apasă pe zona solicitată din imagine."],
+                    ["Asociere elemente", "Potrivește fiecare element cu textul sau imaginea corespunzătoare."],
+                    ["Răspuns scurt", "Scrie cuvântul, numărul sau expresia cerută și apasă Salvează răspunsul."],
+                    ["Răspuns liber", "Formulează răspunsul în cuvintele tale și salvează-l. Acesta va fi evaluat manual."],
+                    ["Studiu de caz", "Citește situația practică și selectează răspunsurile la cerințele prezentate."]
+                  ].map(([title, description], index) => <div className="pt-intro-type" key={title}><span className="pt-intro-number">{index+1}</span><div><strong>{title}</strong><p>{description}</p></div></div>)}
+                </div>
+              </section>
+              <div className="pt-intro-note"><Clock3 size={19}/><p>Citește cu atenție fiecare cerință. Verifică răspunsurile înainte de finalizare, dacă regulile de navigare permit revenirea.</p></div>
             </div>
-            <p>
-              {integrityTarget.integrity_policy === "OFF" ? "Poți părăsi pagina și reveni în timpul disponibil." : integrityTarget.integrity_policy === "MONITOR_ONLY" ? "Părăsirea paginii poate fi înregistrată, fără finalizare automată." : integrityTarget.integrity_policy === "WARNING" ? `Sunt permise ${integrityTarget.tab_warning_limit} avertismente. La următorul incident eligibil, testul se finalizează.` : "La primul incident eligibil de părăsire a paginii, încercarea se finalizează automat și nu poate fi reluată."} Cronometrul continuă, iar evenimentele nu dovedesc fraudă.
-            </p>
-            <div className="pt-modal-actions">
-              <button
-                className="pt-button pt-button-light"
-                onClick={() => setIntegrityTarget(null)}
-              >
-                Anulează
-              </button>
-              <button
-                className="pt-button pt-button-primary"
-                onClick={() => {
-                  const item = integrityTarget;
-                  setIntegrityTarget(null);
-                  void beginAssignedTest(item);
-                }}
-              >
-                Am înțeles – Începe testul
-              </button>
-            </div>
+            <footer className="pt-modal-actions pt-intro-footer">
+              <button type="button" autoFocus className="pt-button pt-button-light" onClick={() => setIntegrityTarget(null)}>Anulează</button>
+              <button type="button" className="pt-button pt-button-primary" disabled={startingId != null} onClick={() => {
+                const item = integrityTarget;
+                setIntegrityTarget(null);
+                void beginAssignedTest(item);
+              }}>Am înțeles – Începe testul <ArrowRight size={17}/></button>
+            </footer>
           </div>
         </div>
       )}

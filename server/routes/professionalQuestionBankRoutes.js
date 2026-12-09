@@ -110,6 +110,7 @@ router.get(
       })),
       total: count.rows[0].total,
       categories: categories.rows,
+      filterCategories: (await pool.query("SELECT DISTINCT category FROM professional_question_bank WHERE (archived_at IS NOT NULL)=$1 ORDER BY category",[archived])).rows,
     });
   }),
 );
@@ -196,6 +197,45 @@ router.post(
     res.json({ updated: true });
   }),
 );
+// Management selection is explicit and restricted to editable records.
+router.get("/selection", run(async (req,res) => {
+  const q=String(req.query.q??"").trim(), category=String(req.query.category??"").trim();
+  if(q.length>120 || category.length>100) return bad(res,"Filtre invalide.");
+  const r=await pool.query(`SELECT id::text FROM professional_question_bank
+    WHERE (archived_at IS NOT NULL)=$1 AND ($2='' OR category=$2)
+    AND ($3='' OR strpos(lower(question->>'text'),lower($3))>0 OR strpos(lower(COALESCE(question->>'legalReference','')),lower($3))>0)
+    AND ($4::boolean OR created_by=$5) ORDER BY id LIMIT 5001`,
+    [req.query.archived==='true',category,q,req.user.role==='ADMIN',req.user.id]);
+  if(r.rowCount>5000) return bad(res,"Limita este de 5000 de întrebări. Restrânge filtrele.");
+  res.json({ids:r.rows.map(x=>x.id)});
+}));
+router.post("/bulk", run(async(req,res)=>{
+  const {ids,action}=req.body||{};
+  if(!Array.isArray(ids)||!ids.length||ids.length>5000||ids.some(x=>!idOk(x))||new Set(ids).size!==ids.length||!['archive','restore','delete'].includes(action)) return bad(res,"Selecție invalidă.");
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const r=await client.query(`SELECT id::text, training_exposed_at FROM professional_question_bank WHERE id=ANY($1::bigint[]) AND ($2::boolean OR created_by=$3) ORDER BY id FOR UPDATE`,[ids,req.user.role==='ADMIN',req.user.id]);
+    if(r.rowCount!==ids.length){await client.query('ROLLBACK');return res.status(409).json({message:"Selecția conține întrebări indisponibile sau fără drept de modificare. Actualizează lista."});}
+    if(action==='delete'){
+      // Never delete questions exposed in professional training. Their history uses bank IDs.
+      if(r.rows.some(x=>x.training_exposed_at)) {await client.query('ROLLBACK');return res.status(409).json({message:"Selecția include întrebări utilizate în instruire. Arhivează-le în loc să le ștergi."});}
+      // Check actual inbound FK references, including cascading constraints, before deleting.
+      const refs=await client.query(`SELECT n.nspname AS schema_name,t.relname AS table_name,a.attname AS column_name, array_length(c.conkey,1) AS key_size, b.attname AS target_column FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=c.conkey[1] JOIN pg_attribute b ON b.attrelid=c.confrelid AND b.attnum=c.confkey[1] WHERE c.contype='f' AND c.confrelid='professional_question_bank'::regclass`);
+      const quote=v=>'"'+String(v).replace(/"/g,'""')+'"';
+      for(const f of refs.rows){
+        if(f.key_size!==1||f.target_column!=='id'){await client.query('ROLLBACK');return res.status(409).json({message:"Există dependențe care necesită verificare. Folosește arhivarea."});}
+        const dependent=await client.query(`SELECT 1 FROM ${quote(f.schema_name)}.${quote(f.table_name)} WHERE ${quote(f.column_name)}=ANY($1::bigint[]) LIMIT 1`,[ids]);
+        if(dependent.rowCount){await client.query('ROLLBACK');return res.status(409).json({message:"Unele întrebări au dependențe în baza de date. Folosește arhivarea."});}
+      }
+      // Preserve multimedia and historical test copies; only remove bank rows.
+      await client.query('DELETE FROM professional_question_bank WHERE id=ANY($1::bigint[])',[ids]);
+    }else{
+      await client.query('UPDATE professional_question_bank SET archived_at=CASE WHEN $2 THEN COALESCE(archived_at,now()) ELSE NULL END,updated_at=now() WHERE id=ANY($1::bigint[])',[ids,action==='archive']);
+    }
+    await client.query('COMMIT');res.json({affected:ids.length});
+  }catch(e){await client.query('ROLLBACK');if(e.code==='23503')return res.status(409).json({message:"Întrebările au dependențe. Folosește arhivarea."});throw e;}finally{client.release();}
+}));
 router.post(
   "/sample",
   run(async (req, res) => {
