@@ -24,7 +24,8 @@ import {
   CircleCheck,
   Hourglass,
   ArrowUpDown,
-  Trash2,
+  Archive,
+  ArchiveRestore,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import "./ListaTeste.css";
@@ -47,6 +48,7 @@ const rawStatusOf = (item) => String(item.status ?? item.version_status ?? "").t
 const timestampOf = (value) => (value == null || value === "" ? null : Date.parse(value));
 const statusOf = (item, now = Date.now()) => {
   const status = rawStatusOf(item);
+  if (item.archived_at || item.is_archived === true) return "archived";
   if (["DRAFT", "CIORNA", "CIORNĂ"].includes(status)) return "draft";
   if (["COMPLETED", "FINISHED", "CLOSED", "FINALIZAT"].includes(status)) return "finished";
   if (["PUBLISHED", "ACTIVE", "ACTIV", "SCHEDULED", "PROGRAMAT"].includes(status)) {
@@ -68,6 +70,7 @@ const statusOf = (item, now = Date.now()) => {
   return "other";
 };
 const stateLabels = {
+  archived: "Arhivat",
   active: "Activ",
   scheduled: "Programat",
   finished: "Finalizat",
@@ -75,6 +78,7 @@ const stateLabels = {
   other: "Altă stare",
 };
 const stateIcons = {
+  archived: Archive,
   active: Play,
   scheduled: CalendarDays,
   finished: Check,
@@ -112,6 +116,10 @@ const colorOf = (category) => {
 export default function ListaTeste({ ctx = {} }) {
   const {
     managed = [],
+    archived = [],
+    archiveView = "active",
+    setArchiveView,
+    openHistory,
     testSearch,
     setTestSearch,
     testStatus,
@@ -206,13 +214,13 @@ export default function ListaTeste({ ctx = {} }) {
   };
   const changeView = (v) => (setTestView ?? setLocalView)(v);
   const changePage = (v) => (setTestPage ?? setLocalPage)(v);
-  const tests = Array.isArray(managed) ? managed : [];
+  const tests = archiveView === "archived" ? archived : managed;
   const categories = useMemo(
     () =>
       [...new Set(tests.map(categoryOf).filter(Boolean))].sort((a, b) =>
         String(a).localeCompare(String(b), "ro"),
       ),
-    [managed],
+    [tests],
   );
   const stats = useMemo(
     () => ({
@@ -221,7 +229,7 @@ export default function ListaTeste({ ctx = {} }) {
       scheduled: tests.filter((x) => statusOf(x, now) === "scheduled").length,
       finished: tests.filter((x) => statusOf(x, now) === "finished").length,
     }),
-    [managed, now],
+    [tests, now],
   );
   const filtered = useMemo(() => {
     const days = period === "7" ? 7 : period === "30" ? 30 : period === "90" ? 90 : null;
@@ -246,10 +254,10 @@ export default function ListaTeste({ ctx = {} }) {
         const bTime = new Date(dateOf(b) ?? 0).getTime() || 0;
         return sort === "oldest" ? aTime - bTime : bTime - aTime;
       });
-  }, [managed, search, status, category, period, sort, now]);
+  }, [tests, search, status, category, period, sort, now]);
   useEffect(() => {
     setMenuId(null);
-  }, [search, status, category, period, sort, page, view, managed]);
+  }, [search, status, category, period, sort, page, view, tests]);
   const pageSize = 5;
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.max(1, Math.min(Number(page) || 1, pages));
@@ -263,10 +271,11 @@ export default function ListaTeste({ ctx = {} }) {
     changePage(1);
   };
   const open = (item) => {
-    if (typeof openEditor === "function") openEditor(item);
+    if (item.archived_at) openHistory?.(item);
+    else if (typeof openEditor === "function") openEditor(item);
   };
   const canOpen = (item) =>
-    typeof openEditor === "function" &&
+    item.archived_at ? typeof openHistory === "function" : typeof openEditor === "function" &&
     (typeof versionIdOf !== "function" || versionIdOf(item) != null);
   const pageButtons = Array.from(
     { length: Math.min(5, pages) },
@@ -323,7 +332,7 @@ export default function ListaTeste({ ctx = {} }) {
           >
             <Eye size={19} />
           </button>
-          {canManage && rawStatusOf(item) === "DRAFT" && (
+          {canManage && !item.archived_at && rawStatusOf(item) === "DRAFT" && (
             <button
               type="button"
               title="Editează"
@@ -362,18 +371,18 @@ export default function ListaTeste({ ctx = {} }) {
                       }}
                       disabled={!canOpen(item)}
                     >
-                      <Eye size={17} /> <span>Deschide testul</span>
+                      <Eye size={17} /> <span>{item.archived_at ? "Consultă rezultatele" : "Deschide testul"}</span>
                     </button>
                     {canDelete && typeof setDeleteTarget === "function" && (
                       <button
                         type="button"
-                        className="lt-danger"
+                        className="lt-archive-action"
                         onClick={() => {
                           setMenuId(null);
                           setDeleteTarget(item);
                         }}
                       >
-                        <Trash2 size={17} /> <span>Șterge testul</span>
+                        {item.archived_at ? <ArchiveRestore size={17} /> : <Archive size={17} />} <span>{item.archived_at ? "Restaurează testul" : "Arhivează testul"}</span>
                       </button>
                     )}
                   </div>,
@@ -414,7 +423,14 @@ export default function ListaTeste({ ctx = {} }) {
           </button>
         </div>
       </header>
-      <div className="lt-stat-grid">
+      <div className="lt-archive-tabs" aria-label="Filtru arhivare">
+        {[{id:"active", label:"Nearhivate", count:managed.length}, {id:"archived", label:"Arhivate", count:archived.length}].map(option => (
+          <button key={option.id} type="button" aria-pressed={archiveView === option.id} onClick={() => { setArchiveView?.(option.id); reset(); }}>
+            {option.id === "archived" ? <Archive size={17}/> : <ListChecks size={17}/>} {option.label} <span>{option.count}</span>
+          </button>
+        ))}
+      </div>
+      {archiveView === "active" && <div className="lt-stat-grid">
         {[
           { label: "Total teste", value: stats.total, Icon: Layers3, tone: "blue" },
           { label: "Teste active", value: stats.active, Icon: Play, tone: "purple" },
@@ -431,7 +447,7 @@ export default function ListaTeste({ ctx = {} }) {
             </span>
           </div>
         ))}
-      </div>
+      </div>}
       <div className="lt-content">
         <div className="lt-filters">
           <label className="lt-search">
@@ -470,7 +486,7 @@ export default function ListaTeste({ ctx = {} }) {
               aria-label="Stare"
             >
               <option value="all">Toate stările</option>
-              {Object.entries(stateLabels).map(([value, label]) => (
+              {Object.entries(stateLabels).filter(([key]) => archiveView === "archived" ? key === "archived" : key !== "archived").map(([value, label]) => (
                 <option value={value} key={value}>
                   {label}
                 </option>
@@ -549,8 +565,11 @@ export default function ListaTeste({ ctx = {} }) {
                   disabled={!canOpen(item)}
                   onClick={() => open(item)}
                 >
-                  Deschide testul <Eye size={17} />
+                  {item.archived_at ? "Consultă rezultatele" : "Deschide testul"} <Eye size={17} />
                 </button>
+                {canDelete && <button className="lt-open lt-archive-action" type="button" onClick={() => setDeleteTarget(item)}>
+                  {item.archived_at ? <ArchiveRestore size={17}/> : <Archive size={17}/>} {item.archived_at ? "Restaurează testul" : "Arhivează testul"}
+                </button>}
               </article>
             ))}
           </div>

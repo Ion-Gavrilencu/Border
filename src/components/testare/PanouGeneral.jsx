@@ -552,7 +552,7 @@ export default function PanouGeneral({ ctx }) {
                                       setDeleteTarget({ id: item.id, title: item.title });
                                     }}
                                   >
-                                    Șterge testul
+                                    Arhivează testul
                                   </button>
                                 )}
                               </div>

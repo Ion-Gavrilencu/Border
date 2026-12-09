@@ -1,3 +1,7 @@
+import {isInteractive} from "../testare/interactiveQuestionUtils";
+import {InteractiveAnswer} from "../testare/InteractiveQuestion";
+import OrderingAnswer from "../testare/OrderingAnswer";
+import { MediaGallery,MediaImage,MediaZoomButton } from "../testare/TestMedia";
 import React, { useEffect, useState } from "react";
 import { X, ChevronLeft, ChevronRight, Eye } from "lucide-react";
 import "./PreviewTestModal.css";
@@ -18,13 +22,14 @@ function buildQuestions(form) {
   else questions.sort((a, b) => source.indexOf(a) - source.indexOf(b));
   return questions.map((q) => ({
     ...q,
-    answers: form.shuffleAnswers ? shuffle(q.answers || []) : [...(q.answers || [])],
+    answers: (form.shuffleAnswers || q.type === "ordering") ? shuffle(q.answers || []) : [...(q.answers || [])],
   }));
 }
 export default function PreviewTestModal({ form, onClose }) {
   const [questions] = useState(() => buildQuestions(form));
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState({});
+  const [unsavedText,setUnsavedText]=useState(false);
   const sequential = form.navigationMode === "sequential";
   useEffect(() => {
     const onKey = (event) => {
@@ -95,17 +100,16 @@ export default function PreviewTestModal({ form, onClose }) {
               <p className="pt-preview-counter">
                 Întrebarea {index + 1} din {questions.length} · {question.points ?? 1} puncte
               </p>
-              <h3>{question.text || "Întrebare fără text"}</h3>
+              <h3>{question.text || "Întrebare fără text"}</h3>{question.type!=="hotspot"&&<MediaGallery ids={question.mediaIds||[]}/>}
               <p className="pt-preview-instruction">
-                {multiple
+                {isInteractive(question.type) ? "Completează răspunsul conform instrucțiunilor." : question.type === "ordering" ? "Alege elementele în ordinea corectă." : multiple
                   ? "Selectează toate răspunsurile pe care le consideri corecte."
                   : "Selectează un singur răspuns."}
                 {sequential && " Navigare secvențială: nu poți reveni la întrebările precedente."}
               </p>
               <div className="pt-preview-options">
-                {question.answers.map((answer, i) => (
-                  <label
-                    key={i}
+                {isInteractive(question.type)?<InteractiveAnswer key={index} question={question} preview onDirtyChange={setUnsavedText} value={selected[0]??null} onChange={v=>setAnswers(old=>({...old,[index]:v===null?[]:[v]}))}/>:question.type === "ordering" ? <OrderingAnswer options={question.answers.map((a,i)=>({id:String(i),text:a.text,mediaId:a.mediaId}))} selected={selected.map(String)} onChange={ids=>setAnswers(old=>({...old,[index]:ids.map(Number)}))}/> : question.answers.map((answer, i) => (
+                  <div className={answer.mediaId?"bt-media-choice":"bt-media-choice bt-media-choice-plain"} key={i}><label
                     className={`pt-preview-option ${selected.includes(i) ? "selected" : ""}`}
                   >
                     <input
@@ -114,8 +118,8 @@ export default function PreviewTestModal({ form, onClose }) {
                       checked={selected.includes(i)}
                       onChange={() => choose(i)}
                     />
-                    <span>{answer.text || `Varianta ${i + 1}`}</span>
-                  </label>
+                    <span className="bt-media-answer">{answer.text || `Varianta ${i + 1}`}<MediaImage id={answer.mediaId} zoomable={false}/></span>
+                  </label>{answer.mediaId&&<MediaZoomButton id={answer.mediaId}/>}</div>
                 ))}
               </div>
             </main>
@@ -130,14 +134,14 @@ export default function PreviewTestModal({ form, onClose }) {
             {!invalid && !sequential && (
               <button
                 type="button"
-                disabled={index === 0}
+                disabled={index === 0 || unsavedText}
                 onClick={() => setIndex((i) => Math.max(0, i - 1))}
               >
                 <ChevronLeft size={16} /> Anterioară
               </button>
             )}
             {!invalid && index < questions.length - 1 ? (
-              <button type="button" className="primary" onClick={() => setIndex((i) => i + 1)}>
+              <button type="button" className="primary" disabled={unsavedText} onClick={() => setIndex((i) => i + 1)}>
                 Următoarea <ChevronRight size={16} />
               </button>
             ) : (

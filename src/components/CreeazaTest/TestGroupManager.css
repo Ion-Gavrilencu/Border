@@ -515,3 +515,22 @@
     align-items: flex-start;
   }
 }
+
+/* BORDER IV — responsive institutional refresh; scoped to this module */
+.tgm { --biv-line:#d9e2ec; --biv-ink:#172b46; --biv-accent:#2458a6; color:var(--biv-ink); min-width:0; }
+.tgm .tgm-card,
+.tgm .tgm-panel { border-radius:14px; border-color:var(--biv-line); box-shadow:0 2px 10px #162b4510; min-width:0; }
+.tgm :is(h1,h2,h3) { letter-spacing:-.025em; overflow-wrap:anywhere; }
+.tgm :is(button,a,input,select,textarea):focus-visible { outline:3px solid #4b83ce; outline-offset:3px; }
+.tgm :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { min-width:0; max-width:100%; font-size:14px; }
+.tgm :is(button,select) { font-family:inherit; }
+.tgm :is(th,td) { overflow-wrap:anywhere; }
+.tgm .tgm-add-footer { min-width:0; }
+@media(max-width:760px) {
+ .tgm { padding-inline:clamp(8px,2.5vw,18px); }
+ .tgm .tgm-layout { min-width:0; }
+ .tgm :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { font-size:16px; }
+ .tgm :is(button,select) { min-height:40px; }
+ .tgm .tgm-add-footer { flex-wrap:wrap; }
+}
+@media(prefers-reduced-motion:reduce) { .tgm *,.tgm *::before,.tgm *::after { animation-duration:.01ms!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }

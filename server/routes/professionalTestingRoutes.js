@@ -6,6 +6,12 @@ const c = require("../controllers/professionalTestingController");
 const importer = require("../controllers/professionalTestingImportController");
 
 const router = express.Router();
+// Examination keys, personal results and authenticated images must not be cached by shared proxies.
+router.use((req,res,next) => {
+  res.set("Cache-Control", "private, no-store");
+  res.set("X-Content-Type-Options", "nosniff");
+  next();
+});
 router.use(
   "/banca",
   require("./professionalQuestionBankRoutes")
@@ -32,6 +38,8 @@ const uploadOne = (req, res, next) =>
   });
 
 router.use(authenticate);
+router.use("/media", require("./professionalTestMediaRoutes"));
+router.use("/dezvoltare", require("./professionalDevelopmentRoutes"));
 
 // Preferințe personale: disponibile tuturor utilizatorilor autentificați.
 // Aceste rute trebuie declarate înainte de restricția ADMIN/EDITOR.
@@ -49,12 +57,17 @@ router.post("/incercari/:attemptId/finalizare", c.submit);
 router.post("/versiuni/:versionId/incepe", c.startAttempt);
 
 // Ștergerea testelor este rezervată administratorului.
+router.get("/integritate/setari", authorizeRoles("ADMIN"), c.getIntegritySettings);
+router.put("/integritate/setari", authorizeRoles("ADMIN"), c.saveIntegritySettings);
 router.delete("/teste/:testId", authorizeRoles("ADMIN"), c.deleteTest);
+router.post("/teste/:testId/arhivare", authorizeRoles("ADMIN"), c.archiveTest);
+router.post("/teste/:testId/restaurare", authorizeRoles("ADMIN"), c.restoreTest);
 
 // Administrarea testelor.
 router.use(authorizeRoles("ADMIN", "EDITOR"));
 router.get("/dashboard/stats", c.dashboardStats);
 router.get("/incercari/:attemptId/revizuire-manager", c.managerAttemptReview);
+router.post("/incercari/:attemptId/evaluare-manuala", c.gradeManualAttempt);
 router.get("/utilizatori-eligibili", c.eligibleUsers);
 router.get("/teste", c.listTests);
 router.post("/teste", c.createTest);

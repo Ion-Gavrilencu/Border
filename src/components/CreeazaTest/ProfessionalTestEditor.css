@@ -1266,3 +1266,25 @@
     padding-left: 29px;
   }
 }
+
+/* BORDER IV — responsive institutional refresh; scoped to this module */
+.pte-page { --biv-line:#d9e2ec; --biv-ink:#172b46; --biv-accent:#2458a6; color:var(--biv-ink); min-width:0; }
+.pte-page .pte-card,
+.pte-page .pte-steps { border-radius:14px; border-color:var(--biv-line); box-shadow:0 2px 10px #162b4510; min-width:0; }
+.pte-page :is(h1,h2,h3) { letter-spacing:-.025em; overflow-wrap:anywhere; }
+.pte-page :is(button,a,input,select,textarea):focus-visible { outline:3px solid #4b83ce; outline-offset:3px; }
+.pte-page :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { min-width:0; max-width:100%; font-size:14px; }
+.pte-page :is(button,select) { font-family:inherit; }
+.pte-page :is(th,td) { overflow-wrap:anywhere; }
+.pte-page .pte-inline-actions { min-width:0; }
+@media(max-width:760px) {
+ .pte-page { padding-inline:clamp(8px,2.5vw,18px); }
+ .pte-page .pte-layout { min-width:0; }
+ .pte-page :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { font-size:16px; }
+ .pte-page :is(button,select) { min-height:40px; }
+ .pte-page .pte-inline-actions { flex-wrap:wrap; }
+}
+@media(prefers-reduced-motion:reduce) { .pte-page *,.pte-page *::before,.pte-page *::after { animation-duration:.01ms!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }
+
+.pte-page {max-width:1500px;width:100%;background:#f5f7fb;}
+.pte-page .pte-btn-primary {background:#2458a6;color:#fff;}

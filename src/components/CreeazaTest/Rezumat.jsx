@@ -1,3 +1,4 @@
+import {isInteractive,interactiveLabel} from "../testare/interactiveQuestionUtils";
 import React from "react";
 import {
   FileText,
@@ -65,8 +66,8 @@ export default function Rezumat({ form, move, onPreview, questionValid, busy }) 
   const assignments = Array.isArray(form.assignments) ? form.assignments : [];
   const counts = questions.reduce(
     (acc, q) => {
-      const type = q.type === "multiple" ? "multiple" : q.type === "open" ? "open" : "single";
-      acc[type] += 1;
+      const type=q.type||"single";
+      acc[type]=(acc[type]||0)+1;
       return acc;
     },
     { single: 0, multiple: 0, open: 0 },
@@ -226,37 +227,7 @@ export default function Rezumat({ form, move, onPreview, questionValid, busy }) 
                 <small>Total întrebări:</small>
                 <strong className="pte-r-big">{questions.length}</strong>
               </div>
-              <div>
-                <Circle />
-                <span>
-                  <small className="pte-r-metric-label">Un singur răspuns:</small>
-                  <strong>
-                    {counts.single} (
-                    {questions.length ? Math.round((counts.single / questions.length) * 100) : 0}%)
-                  </strong>
-                </span>
-              </div>
-              <div>
-                <Circle />
-                <span>
-                  <small className="pte-r-metric-label">Răspuns multiplu:</small>
-                  <strong>
-                    {counts.multiple} (
-                    {questions.length ? Math.round((counts.multiple / questions.length) * 100) : 0}
-                    %)
-                  </strong>
-                </span>
-              </div>
-              <div>
-                <ListChecks />
-                <span>
-                  <small className="pte-r-metric-label">Deschis:</small>
-                  <strong>
-                    {counts.open} (
-                    {questions.length ? Math.round((counts.open / questions.length) * 100) : 0}%)
-                  </strong>
-                </span>
-              </div>
+              {Object.entries(counts).filter(([type,n])=>n>0).map(([type,n])=><div key={type}><ListChecks/><span><small className="pte-r-metric-label">{isInteractive(type)?interactiveLabel(type):({single:"Un singur răspuns",multiple:"Răspuns multiplu",truefalse:"Adevărat / Fals",ordering:"Ordonare",open:"Deschis"}[type]||type)}:</small><strong>{n} ({Math.round(n/questions.length*100)}%)</strong></span></div>)}
               <div className="pte-r-points">
                 <small>Punctaj total:</small>
                 <strong>{points} puncte</strong>

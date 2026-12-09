@@ -106,9 +106,9 @@ router.get("/test-reminders", authorizeCron, async (req, res) => {
     const result = await processTestReminders({ limit: 100 });
 
     console.log("BORDER TEST REMINDERS:", result);
-
-    return res.status(200).json({
-      success: true,
+    const failed = [result.expiredAttempts,result.resultEmails,result.development].some(x=>x?.error || x?.failed > 0 || x?.manualFailed);
+    return res.status(failed ? 500 : 200).json({
+      success: !failed,
       ...result,
     });
   } catch (error) {

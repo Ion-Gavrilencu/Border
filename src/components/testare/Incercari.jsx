@@ -89,7 +89,7 @@ const Spark = ({ color = "blue" }) => (
 );
 
 export default function Incercari({ ctx }) {
-  const { attemptRows = [], attemptLoading, attemptError, loadAttempts, navigate } = ctx;
+  const { attemptRows = [], attemptLoading, attemptError, loadAttempts, navigate, openFinishedAttempt } = ctx;
   const [query, setQuery] = useState("");
   const [testFilter, setTestFilter] = useState("all");
   const [userFilter, setUserFilter] = useState("all");
@@ -195,7 +195,11 @@ export default function Incercari({ ctx }) {
     const encodedId = encodeURIComponent(id);
 
     if (finished(r)) {
-      navigate(`/testare/incercari/${encodedId}/revizuire-manager`);
+      if (typeof openFinishedAttempt === "function") {
+        openFinishedAttempt(r);
+      } else {
+        navigate(`/testare/incercari/${encodedId}/revizuire-manager`);
+      }
       return;
     }
 

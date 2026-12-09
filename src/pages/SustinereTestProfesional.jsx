@@ -1,3 +1,7 @@
+import {isInteractive,interactiveLabel} from "../components/testare/interactiveQuestionUtils";
+import {InteractiveAnswer,InteractiveReview} from "../components/testare/InteractiveQuestion";
+import OrderingAnswer from "../components/testare/OrderingAnswer";
+import { MediaGallery, MediaImage, MediaZoomButton } from "../components/testare/TestMedia";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -43,6 +47,7 @@ export default function SustinereTestProfesional() {
   const [data, setData] = useState(null);
   const [review, setReview] = useState(null);
   const [answers, setAnswers] = useState({});
+  const [unsavedText,setUnsavedText]=useState(false);
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [savingQuestion, setSavingQuestion] = useState(null);
@@ -54,6 +59,11 @@ export default function SustinereTestProfesional() {
   const pending = useRef(Promise.resolve());
   const active = useRef(true);
   const monitorTabs = data?.attempt?.monitor_tabs === true;
+  const policy = data?.attempt?.integrity_policy ?? (monitorTabs ? "AUTO_FINISH" : "OFF");
+  const strict = policy === "AUTO_FINISH";
+  const exitEvent = useRef(null);
+  const exitTask = useRef(null);
+  const [eventCount,setEventCount] = useState(0);
   const pageToken = useRef(null);
   if (!pageToken.current)
     pageToken.current =
@@ -103,61 +113,82 @@ export default function SustinereTestProfesional() {
     }
   }, [attemptId]);
 
-  // O singură abatere închide definitiv încercarea. Serverul calculează nota.
-  const finishForExit = useCallback(
-    async (silent = false) => {
-      if (exitRequested.current || submitting.current || !monitorTabs || review) return;
-      exitRequested.current = true;
+  // Un episod de părăsire poate declanșa visibilitychange, pagehide și cleanup.
+  // Ref-ul păstrează același ID inclusiv pentru retry după o eroare de rețea.
+  const finishForExit = useCallback((silent = false, kind = "PAGE_HIDDEN") => {
+    if (!monitorTabs || review) return Promise.resolve(false);
+    if (exitTask.current) return exitTask.current;
+    if (submitting.current && !exitRequested.current) return Promise.resolve(true);
+    if (exitEvent.current?.confirmed) return Promise.resolve(exitEvent.current.finished);
+    if (!exitEvent.current) {
+      exitEvent.current = {
+        id: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}-exit`,
+        kind, confirmed:false, finished:false,
+      };
+    }
+    const episode = exitEvent.current;
+    exitRequested.current = true;
+    if (strict) {
       submitting.current = true;
-      if (!silent) {
-        setIntegrityClosing(true);
-        setIntegrityError(false);
-        setBusy(true);
-        setShowFinalizeModal(false);
-      }
-      const event_id =
-        globalThis.crypto?.randomUUID?.() ||
-        `${Date.now()}-${Math.random().toString(36).slice(2)}-exit`;
+      if (active.current) { setIntegrityClosing(true); setIntegrityError(false); setBusy(true); setShowFinalizeModal(false); }
+    }
+    const task = Promise.resolve().then(async () => {
       try {
-        // Nu așteptăm cererile nesalvate: evaluăm ce a ajuns deja la server.
-        await saveProfessionalAnswer(attemptId, { action: "tab_hidden", event_id });
-        if (active.current && !silent) {
-          await loadReview();
-          toast.error("Testul a fost finalizat automat pentru părăsirea paginii.");
-        }
-      } catch (e) {
-        if (!silent && active.current) {
-          if (e?.response?.status === 409) {
-            try {
-              await loadReview();
-              return;
-            } catch {
-              /* reîncercare */
-            }
+        const r = await saveProfessionalAnswer(attemptId,{action:"tab_hidden",event_id:episode.id,event_kind:episode.kind});
+        episode.confirmed=true;
+        episode.finished=!!r.finished;
+        if (active.current && exitEvent.current === episode) {
+          setEventCount(old => Math.max(old,Number(r.tab_event_count ?? 0)));
+          if (r.finished) {
+            submitting.current=true;
+            setIntegrityClosing(true); setShowFinalizeModal(false);
+            await loadReview();
+            if (!silent) toast.error("Testul a fost finalizat automat.");
+          } else if (!silent && policy === "WARNING") {
+            toast.warning(`Incident înregistrat: ${r.tab_event_count}/${r.tab_warning_limit} avertismente permise.`);
           }
-          setIntegrityError(true);
+        }
+        return episode.finished;
+      } catch(e) {
+        if (active.current && exitEvent.current === episode) {
+          if (e?.response?.status === 409) {try {await loadReview(); episode.confirmed=true; episode.finished=true; return true;} catch {}}
+          if (strict || episode.finished) setIntegrityError(true);
+          else if (!silent) toast.error("Incidentul nu a putut fi confirmat de server.");
+        }
+        return strict || episode.finished;
+      } finally {
+        if (exitTask.current === task) exitTask.current = null;
+        // La revenirea în filă, un nou episod poate fi înregistrat numai după
+        // confirmarea celui precedent. Nu numărăm de două ori același episod.
+        if (!strict && exitEvent.current === episode && episode.confirmed && !episode.finished && episode.kind === "PAGE_HIDDEN" && document.visibilityState === "visible") {
+          exitRequested.current=false; exitEvent.current=null;
         }
       }
-    },
-    [attemptId, monitorTabs, review, loadReview, saveProfessionalAnswer],
-  );
+    });
+    exitTask.current=task;
+    return task;
+  },[attemptId,monitorTabs,strict,policy,review,loadReview,saveProfessionalAnswer]);
 
   useEffect(() => {
     if (!monitorTabs || review || data?.attempt?.status !== "IN_PROGRESS") return;
     clearTimeout(cleanupTimer.current);
     const hidden = () => {
       if (document.visibilityState === "hidden") void finishForExit();
+      else if (!strict && !submitting.current && !exitTask.current) {
+        if (exitEvent.current?.confirmed) { exitRequested.current=false; exitEvent.current=null; }
+        else if (exitEvent.current) void finishForExit(false);
+      }
     };
     const unload = (event) => {
-      if (submitting.current && !exitRequested.current) return;
+      if (!strict || (submitting.current && !exitRequested.current)) return;
       event.preventDefault();
       event.returnValue = "";
     };
     const pagehide = () => {
-      void finishForExit(true);
+      void finishForExit(true,"PAGE_LEFT");
     };
     const pop = () => {
-      void finishForExit(true);
+      void finishForExit(true,"PAGE_LEFT");
     };
     document.addEventListener("visibilitychange", hidden);
     window.addEventListener("beforeunload", unload);
@@ -171,10 +202,10 @@ export default function SustinereTestProfesional() {
       window.removeEventListener("popstate", pop);
       // Acoperă navigarea React; amânarea evită declanșarea la StrictMode.
       cleanupTimer.current = setTimeout(() => {
-        if (!active.current) void finishForExit(true);
+        if (!active.current) void finishForExit(true,"PAGE_LEFT");
       }, 0);
     };
-  }, [attemptId, monitorTabs, review, data?.attempt?.status, finishForExit]);
+  }, [attemptId, monitorTabs, review, data?.attempt?.status, finishForExit, strict]);
 
   const [idleRemaining, setIdleRemaining] = useState(null);
   const idleConfirm = useRef(null);
@@ -251,6 +282,9 @@ export default function SustinereTestProfesional() {
     setSeconds(null);
     pending.current = Promise.resolve();
     exitRequested.current = false;
+    exitEvent.current = null;
+    exitTask.current = null;
+    setEventCount(0);
     submitting.current = false;
     setIntegrityClosing(false);
     setIntegrityError(false);
@@ -269,6 +303,7 @@ export default function SustinereTestProfesional() {
           return;
         }
         setData(payload);
+        setEventCount(Number(payload.attempt.tab_event_count ?? 0));
         setCurrentQuestion(
           payload.attempt.navigation_mode === "sequential"
             ? Number(payload.attempt.current_question_index)
@@ -276,7 +311,7 @@ export default function SustinereTestProfesional() {
         );
         const initial = {};
         for (const answer of payload.answers || []) {
-          initial[keyOf(answer.question_id)] = (answer.selected_option_ids || []).map(keyOf);
+          initial[keyOf(answer.question_id)] = answer.answer_data!=null?[answer.answer_data]:(answer.selected_option_ids || []).map(keyOf);
         }
         setAnswers(initial);
         setSeconds(remainingSeconds(payload.attempt.expires_at));
@@ -303,6 +338,7 @@ export default function SustinereTestProfesional() {
     async (askConfirmation = true) => {
       if (submitting.current || review) return;
       if (askConfirmation) {
+        if(unsavedText){toast.warning("Salvează mai întâi răspunsul text.");return;}
         setShowFinalizeModal(true);
         return;
       }
@@ -313,7 +349,7 @@ export default function SustinereTestProfesional() {
         await pending.current;
         await submitProfessionalAttempt(attemptId);
         await loadReview();
-        if (active.current) toast.success("Testul a fost evaluat.");
+        if (active.current) toast.success("Testul a fost transmis.");
       } catch (e) {
         if (active.current) {
           if (e?.response?.status === 409) {
@@ -331,7 +367,7 @@ export default function SustinereTestProfesional() {
         if (active.current) setBusy(false);
       }
     },
-    [attemptId, loadReview, review],
+    [attemptId, loadReview, review,unsavedText],
   );
 
   useEffect(() => {
@@ -356,7 +392,7 @@ export default function SustinereTestProfesional() {
   }, [showFinalizeModal, busy]);
 
   const advance = async () => {
-    if (busy || savingQuestion !== null || seconds === 0 || submitting.current || advancing.current)
+    if (unsavedText || busy || savingQuestion !== null || seconds === 0 || submitting.current || advancing.current)
       return;
     if (data.attempt.navigation_mode !== "sequential") {
       setCurrentQuestion((i) => Math.min(data.questions.length - 1, i + 1));
@@ -394,18 +430,17 @@ export default function SustinereTestProfesional() {
       if (active.current && !submitting.current) setBusy(false);
     }
   };
-  const choose = (question, optionId) => {
+  const choose = (question, optionId, orderedSelection = null) => {
     if (busy || savingQuestion !== null || seconds === 0 || advancing.current || submitting.current)
       return;
     const qid = keyOf(question.id);
     const oid = keyOf(optionId);
     const previous = answers[qid] || [];
-    const selected =
-      question.question_type === "MULTIPLE_CHOICE"
+    const selected = orderedSelection ?? (question.question_type === "MULTIPLE_CHOICE"
         ? previous.includes(oid)
           ? previous.filter((id) => id !== oid)
           : [...previous, oid]
-        : [oid];
+        : [oid]);
     setAnswers((old) => ({ ...old, [qid]: selected }));
     setSavingQuestion(qid);
     pending.current = pending.current
@@ -413,7 +448,8 @@ export default function SustinereTestProfesional() {
       .then(() =>
         saveProfessionalAnswer(attemptId, {
           question_id: question.id,
-          selected_option_ids: selected,
+          selected_option_ids: isInteractive(question.question_type)?[]:selected,
+          ...(isInteractive(question.question_type)?{answer_data:selected[0]??null}:{}),
         }),
       );
     pending.current
@@ -444,6 +480,7 @@ export default function SustinereTestProfesional() {
             <button
               className="st-primary"
               onClick={() => {
+                if (exitEvent.current?.finished || (submitting.current && !strict)) { void loadReview().catch(() => setIntegrityError(true)); return; }
                 exitRequested.current = false;
                 submitting.current = false;
                 void finishForExit();
@@ -477,7 +514,7 @@ export default function SustinereTestProfesional() {
     const a = review.attempt;
     const questions = review.questions || [];
     const answered = questions.filter((q) => q.answered).length;
-    const revealed = Boolean(review.reveal_answers);
+    const revealed = !a.manual_pending && Boolean(review.reveal_answers);
     const correct = revealed ? questions.filter((q) => q.is_correct).length : null;
     const isPartial = (q) =>
       q.answered && !q.is_correct && (q.is_partial === true || Number(q.awarded_points) > 0);
@@ -513,11 +550,12 @@ export default function SustinereTestProfesional() {
               Încercarea nr. {a.attempt_number} · {questions.length} întrebări
             </p>
           </div>
-          <span className={`st-result-status ${a.passed ? "st-pass" : "st-fail"}`}>
-            {a.passed ? <CheckCircle2 size={17} /> : <CircleX size={17} />}
-            {a.passed ? "Promovat" : "Nepromovat"}
+          <span className={`st-result-status ${a.manual_pending?"bi-manual-note":a.passed ? "st-pass" : "st-fail"}`}>
+            {a.manual_pending?<Clock3 size={17}/>:a.passed ? <CheckCircle2 size={17} /> : <CircleX size={17} />}
+            {a.manual_pending?"În așteptarea evaluării manuale":a.passed===true ? "Promovat" : a.passed===false?"Nepromovat":"Neevaluat"}
           </span>
         </div>
+        {a.manual_pending&&<p className="bi-context bi-manual-note" role="status">Răspunsurile au fost înregistrate. Nota finală va apărea după evaluarea de către un evaluator autorizat.</p>}
         <div className="st-review-hero">
           <div className="st-review-score">
             <div
@@ -534,19 +572,18 @@ export default function SustinereTestProfesional() {
                     ? "Scor obținut"
                     : displayGrade
                       ? "Nota obținută"
-                      : "Evaluare finalizată"}
+                      : a.manual_pending ? "În așteptarea evaluării" : "Evaluare finalizată"}
                 </span>
               </div>
             </div>
           </div>
           <div className="st-review-summary">
             <div className="st-summary-kicker">
-              <CheckCircle2 size={17} /> Evaluare finalizată
+              <CheckCircle2 size={17} /> {a.manual_pending ? "În așteptarea evaluării" : "Evaluare finalizată"}
             </div>
             <h2>Rezultatul evaluării tale</h2>
             <p>
-              Testul a fost evaluat. Poți consulta răspunsurile înregistrate mai jos
-              {revealed ? " și variantele corecte." : "."}
+              {a.manual_pending ? "Lucrarea a fost transmisă. Nota va fi disponibilă după evaluarea manuală." : `Testul a fost evaluat. Poți consulta răspunsurile înregistrate mai jos${revealed ? " și variantele corecte." : "."}`}
             </p>
             <div className="st-summary-stats">
               {displayGrade && (
@@ -631,9 +668,9 @@ export default function SustinereTestProfesional() {
                 <div className="st-review-question-head">
                   <span className="st-question-index">{String(i + 1).padStart(2, "0")}</span>
                   <div className="st-review-question-main">
-                    <h3>{q.question_text}</h3>
+                    <h3>{q.question_text}</h3>{q.question_type!=="HOTSPOT"&&<MediaGallery ids={q.media_ids||[]} attemptId={attemptId}/>} 
                     <span>
-                      {q.question_type === "MULTIPLE_CHOICE"
+                      {isInteractive(q.question_type)?interactiveLabel(q.question_type):q.question_type === "ORDERING" ? "Ordonare" : q.question_type === "MULTIPLE_CHOICE"
                         ? "Răspunsuri multiple"
                         : "Răspuns unic"}
                     </span>
@@ -672,11 +709,12 @@ export default function SustinereTestProfesional() {
                     </span>
                   </div>
                 </div>
+                {isInteractive(q.question_type)&&<InteractiveReview question={q} attemptId={attemptId} reveal={revealed}/>}
                 <div className="st-review-options">
                   {(q.options || []).map((o) => {
                     const selected = (q.selected_option_ids || []).map(keyOf).includes(keyOf(o.id));
-                    const correctOption = revealed && o.is_correct === true;
-                    const incorrectSelected = revealed && selected && !correctOption;
+                    const correctOption = revealed && q.question_type !== "ORDERING" && o.is_correct === true;
+                    const incorrectSelected = revealed && q.question_type !== "ORDERING" && selected && !correctOption;
                     return (
                       <div
                         className={`st-review-option ${correctOption ? "st-answer-correct" : incorrectSelected ? "st-answer-wrong" : selected ? "st-answer-selected" : ""}`}
@@ -691,7 +729,7 @@ export default function SustinereTestProfesional() {
                             <Check size={15} />
                           ) : null}
                         </span>
-                        <span className="st-option-text">{o.option_text}</span>
+                        <div className="st-option-text">{q.question_type === "ORDERING" && selected && `Poziția aleasă: ${(q.selected_option_ids||[]).map(keyOf).indexOf(keyOf(o.id))+1} · `}{q.question_type === "ORDERING" && revealed && o.correct_rank != null && `Poziția corectă: ${o.correct_rank} · `}{o.option_text}<MediaImage id={o.media_id} attemptId={attemptId}/></div>
                         <span className="st-option-labels">
                           {selected && (
                             <span className="st-option-label st-label-selected">Ales</span>
@@ -750,7 +788,7 @@ export default function SustinereTestProfesional() {
 
   const questionCount = data.questions.length;
   const sequential = data.attempt.navigation_mode === "sequential";
-  const navigationLocked = busy || savingQuestion !== null || seconds === 0;
+  const navigationLocked = busy || savingQuestion !== null || seconds === 0 || unsavedText;
   const answered = (data.questions || []).filter(
     (q) => (answers[keyOf(q.id)] || []).length > 0,
   ).length;
@@ -762,14 +800,14 @@ export default function SustinereTestProfesional() {
     <section className="st-page st-taking-page">
       <button
         className="st-back"
-        onClick={() => {
+        onClick={async () => {
+          if(unsavedText&&!window.confirm("Răspunsul text nesalvat se va pierde. Continui?"))return;
           if (!monitorTabs) return navigate("/testare");
-          if (
-            window.confirm(
-              "Dacă părăsești pagina, testul va fi finalizat automat și nu va putea fi reluat. Continui?",
-            )
-          )
-            void finishForExit();
+          const message = strict ? "Testul va fi finalizat automat. Continui?" : "Părăsirea poate fi înregistrată. Cronometrul continuă. Continui?";
+          if (window.confirm(message)) {
+            const finished = await finishForExit(false,"PAGE_LEFT");
+            if (!finished && !strict) navigate("/testare");
+          }
         }}
       >
         <ArrowLeft size={17} /> Înapoi la teste
@@ -811,11 +849,8 @@ export default function SustinereTestProfesional() {
       </dialog>
       {monitorTabs && (
         <div className="st-integrity-notice" role="status">
-          <AlertTriangle size={22} /> <strong>Mod strict de testare</strong>
-          <p>
-            Nu părăsi pagina și nu schimba fila. La prima abatere, testul se finalizează automat și
-            nu poate fi reluat.
-          </p>
+          <AlertTriangle size={22} /> <strong>{strict ? "Mod strict de testare" : policy === "WARNING" ? "Avertizare de integritate" : "Monitorizarea integrității"}</strong>
+          <p>{strict ? "La primul incident eligibil, testul se finalizează automat." : policy === "WARNING" ? `Avertismente: ${eventCount}/${data.attempt.tab_warning_limit}. La depășirea limitei, testul se finalizează.` : `Evenimente înregistrate: ${eventCount}. Nu se finalizează automat pentru părăsire.`}</p>
         </div>
       )}
       <div className="st-exam-progress">
@@ -890,15 +925,15 @@ export default function SustinereTestProfesional() {
               </span>
               <span>{q.points} pct.</span>
             </div>
-            <h2 className="st-exam-question-text">{q.question_text}</h2>
+            <h2 className="st-exam-question-text">{q.question_text}</h2>{q.question_type!=="HOTSPOT"&&<MediaGallery ids={q.media_ids||[]} attemptId={attemptId}/>} 
             <p className="st-hint">
-              {q.question_type === "MULTIPLE_CHOICE"
+              {isInteractive(q.question_type)?"Completează răspunsul conform instrucțiunilor.":q.question_type === "ORDERING" ? "Alege elementele în ordinea corectă. Poți schimba ordinea înainte de finalizare." : q.question_type === "MULTIPLE_CHOICE"
                 ? "Poți selecta mai multe răspunsuri."
                 : "Selectează un singur răspuns."}
             </p>
             <div className="st-options">
-              {q.options.map((o) => (
-                <label className="st-option" key={o.id}>
+              {isInteractive(q.question_type)?<InteractiveAnswer key={q.id} question={q} value={answers[keyOf(q.id)]?.[0]??null} disabled={busy||savingQuestion!==null||seconds===0} onDirtyChange={setUnsavedText} onChange={v=>choose(q,null,v===null?[]:[v])} attemptId={attemptId}/>:q.question_type === "ORDERING" ? <OrderingAnswer options={q.options.map(o=>({id:keyOf(o.id),text:o.option_text,mediaId:o.media_id}))} selected={answers[keyOf(q.id)]||[]} disabled={busy || savingQuestion !== null || seconds===0} onChange={ids=>choose(q,ids[0],ids)} attemptId={attemptId}/> : q.options.map((o) => (
+                <div className={o.media_id?"bt-media-choice":"bt-media-choice bt-media-choice-plain"} key={o.id}><label className="st-option">
                   <input
                     type={q.question_type === "MULTIPLE_CHOICE" ? "checkbox" : "radio"}
                     name={`question-${q.id}`}
@@ -906,8 +941,8 @@ export default function SustinereTestProfesional() {
                     disabled={busy || savingQuestion !== null || seconds === 0}
                     onChange={() => choose(q, o.id)}
                   />
-                  <span>{o.option_text}</span>
-                </label>
+                  <span className="bt-media-answer">{o.option_text}<MediaImage id={o.media_id} attemptId={attemptId} zoomable={false}/></span>
+                </label>{o.media_id&&<MediaZoomButton id={o.media_id} attemptId={attemptId}/>}</div>
               ))}
             </div>
             {savingQuestion === keyOf(q.id) && <small>Se salvează...</small>}

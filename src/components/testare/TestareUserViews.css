@@ -481,3 +481,26 @@
     transform: none;
   }
 }
+
+/* BORDER IV — responsive institutional refresh; scoped to this module */
+.ptuv { --biv-line:#d9e2ec; --biv-ink:#172b46; --biv-accent:#2458a6; color:var(--biv-ink); min-width:0; }
+.ptuv .ptuv-card,
+.ptuv .ptuv-stat,
+.ptuv .ptuv-hero { border-radius:14px; border-color:var(--biv-line); box-shadow:0 2px 10px #162b4510; min-width:0; }
+.ptuv :is(h1,h2,h3) { letter-spacing:-.025em; overflow-wrap:anywhere; }
+.ptuv :is(button,a,input,select,textarea):focus-visible { outline:3px solid #4b83ce; outline-offset:3px; }
+.ptuv :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { min-width:0; max-width:100%; font-size:14px; }
+.ptuv :is(button,select) { font-family:inherit; }
+.ptuv :is(th,td) { overflow-wrap:anywhere; }
+.ptuv .ptuv-controls { min-width:0; }
+@media(max-width:760px) {
+ .ptuv { padding-inline:clamp(8px,2.5vw,18px); }
+ .ptuv .ptuv-cards { min-width:0; }
+ .ptuv :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { font-size:16px; }
+ .ptuv :is(button,select) { min-height:40px; }
+ .ptuv .ptuv-controls { flex-wrap:wrap; }
+}
+@media(prefers-reduced-motion:reduce) { .ptuv *,.ptuv *::before,.ptuv *::after { animation-duration:.01ms!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }
+
+.ptuv .ptuv-assignment-reference {font-size:12px;color:#52627a;font-weight:600;display:block;margin:5px 0 8px;overflow-wrap:anywhere;}
+.ptuv .ptuv-card-main {min-width:0;}

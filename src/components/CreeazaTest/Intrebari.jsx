@@ -1,3 +1,6 @@
+import {isInteractive,interactiveLabel,typeLabels,defaultConfig} from "../testare/interactiveQuestionUtils";
+import {InteractiveEditor} from "../testare/InteractiveQuestion";
+import { MediaPicker } from "../testare/TestMedia";
 import "./Intrebari.css";
 import React, { useState } from "react";
 import {
@@ -43,6 +46,8 @@ const Field = ({ label, required, children }) => (
 
 const getType = (question, questionType) => {
   const type = questionType(question);
+  if (isInteractive(type)) return type.toLowerCase();
+  if (type === "ordering" || type === "ORDERING") return "ordering";
 
   if (type === "truefalse" || type === "TRUE_FALSE") {
     return "truefalse";
@@ -56,6 +61,8 @@ const getType = (question, questionType) => {
 };
 
 const typeLabel = (type) => {
+  if(isInteractive(type)) return interactiveLabel(type);
+  if (type === "ordering") return "Ordonare";
   if (type === "multiple") return "Răspuns multiplu";
   if (type === "truefalse") return "Adevărat sau fals";
   return "Un singur răspuns";
@@ -87,6 +94,7 @@ export default function Intrebari({
   removeQuestion,
 }) {
   const [menuId, setMenuId] = useState(null);
+  const [formatByQuestion, setFormatByQuestion] = useState({});
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [savingBank, setSavingBank] = useState(false);
@@ -116,10 +124,14 @@ export default function Intrebari({
 
   const currentType = selectedQuestion ? getType(selectedQuestion, questionType) : "single";
 
+  const format = formatByQuestion[selectedQuestion?.id] || (selectedQuestion?.answers?.some(a => a.mediaId) ? "visual" : selectedQuestion?.mediaIds?.length ? "comparison" : "text");
+
   const counts = {
     single: 0,
     multiple: 0,
     truefalse: 0,
+    ordering: 0,
+    ...Object.fromEntries(Object.keys(typeLabels).map(k=>[k.toLowerCase(),0])),
   };
 
   questions.forEach((question) => {
@@ -129,6 +141,15 @@ export default function Intrebari({
 
   const changeType = (type) => {
     if (!selectedQuestion) return;
+    if(type===currentType)return;
+    if(isInteractive(type)){
+      if(!window.confirm("Schimbarea tipului înlocuiește variantele și configurația răspunsului. Continui?"))return;
+      updateQuestion(selectedIndex,{type,answers:[],interactiveConfig:defaultConfig(type)});return;
+    }
+    if(isInteractive(currentType)){
+      if(!window.confirm("Schimbarea tipului elimină configurația interactivă. Continui?"))return;
+      updateQuestion(selectedIndex,{type,interactiveConfig:null,answers:type==="truefalse"?[{text:"Adevărat",correct:true},{text:"Fals",correct:false}]:[{text:"",correct:true},{text:"",correct:false}]});return;
+    }
 
     if (type === "truefalse") {
       const previousAnswers = selectedQuestion.answers || [];
@@ -569,6 +590,8 @@ export default function Intrebari({
                   ["single", "Un singur răspuns"],
                   ["multiple", "Răspuns multiplu"],
                   ["truefalse", "Adevărat sau fals"],
+                  ["ordering", "Ordonare"],
+                  ...Object.entries(typeLabels).map(([k,v])=>[k.toLowerCase(),v]),
                 ].map(([key, label]) => {
                   const count = counts[key];
 
@@ -646,14 +669,25 @@ export default function Intrebari({
                 />
               </Field>
 
+              {!isInteractive(currentType)&&<div className="bt-editor-format">
+                <strong>Formatul întrebării</strong>
+                <div className="bt-format-grid" role="group" aria-label="Formatul întrebării">
+                  {[["text","Text clasic","Întrebare și variante text"],["comparison","Imagine / comparație","Una sau mai multe imagini în enunț"],["visual","Variante vizuale","Răspunsuri cu imagini sau mixte"]].map(([id,title,description]) => <button key={id} type="button" aria-pressed={format===id} onClick={()=>setFormatByQuestion(old=>({...old,[selectedQuestion.id]:id}))}><strong>{title}</strong><small>{description}</small></button>)}
+                </div>
+                <small>Formatul controlează editorul; imaginile existente nu sunt șterse la schimbare.</small>
+              </div>}
+              <MediaPicker key={selectedQuestion.id} ids={selectedQuestion.mediaIds || []} max={currentType==="hotspot"?1:6} label={currentType==="hotspot"?"Imagine pentru Hotspot":"Imagini pentru enunț"} forceOpen={format==="comparison"||currentType==="hotspot"} onChange={mediaIds=>updateQuestion(selectedIndex,q=>({mediaIds,...(currentType==="hotspot"&&q.mediaIds?.[0]!==mediaIds[0]?{interactiveConfig:{...(q.interactiveConfig||defaultConfig("HOTSPOT")),zones:[]}}:{})}))}/>
               <div className="pte-fields two">
                 <Field label="Tipul răspunsului">
-                  <select value={currentType} onChange={(event) => changeType(event.target.value)}>
-                    <option value="single">Un singur răspuns</option>
-
-                    <option value="multiple">Răspuns multiplu</option>
-
+                  <select value={currentType} onChange={(event) => {
+                    if(!isInteractive(currentType) && event.target.value === "truefalse" && displayedAnswers.some(a=>a.mediaId || a.text?.trim()) && !window.confirm("Variantele actuale vor fi înlocuite cu Adevărat și Fals. Continui?")) return;
+                    changeType(event.target.value);
+                  }}>
+                    <option value="single">Un singur răspuns corect</option>
+                    <option value="multiple">Mai multe răspunsuri corecte</option>
                     <option value="truefalse">Adevărat sau fals</option>
+                    <option value="ordering">Ordonare elemente</option>
+                    {Object.entries(typeLabels).map(([key,label])=><option key={key} value={key.toLowerCase()}>{label}</option>)}
                   </select>
                 </Field>
 
@@ -673,11 +707,11 @@ export default function Intrebari({
                 </Field>
               </div>
 
-              <div className="pte-answer-editor">
+              {isInteractive(currentType)?<InteractiveEditor key={`${selectedQuestion.id}-${currentType}`} question={selectedQuestion} onChange={patch=>updateQuestion(selectedIndex,patch)}/>:<div className="pte-answer-editor">
                 <h4>
                   {currentType === "truefalse"
                     ? "Selectează răspunsul corect"
-                    : "Variante de răspuns"}{" "}
+                    : currentType === "ordering" ? "Elemente în ordinea corectă (sus–jos)" : "Variante de răspuns"}{" "}
                   <b>*</b>
                 </h4>
 
@@ -717,15 +751,18 @@ export default function Intrebari({
                       <GripVertical size={16} className="pte-drag-icon" />
                     </span>
 
-                    <input
+                    {currentType === "ordering" ? <span>{index+1}.</span> : <input
                       type={currentType === "multiple" ? "checkbox" : "radio"}
                       name={`correct-${selectedQuestion.id ?? selectedIndex}`}
                       checked={!!answer.correct}
                       onChange={() => selectCorrect(index)}
                       aria-label={`Răspuns corect: ${answer.text || `varianta ${index + 1}`}`}
-                    />
+                    />}
 
+                    <div className="bt-answer-content">
+                    <label className="bt-answer-caption">Varianta {index + 1}</label>
                     <input
+                      aria-label={`Textul variantei ${index + 1}`}
                       className="pte-answer-text"
                       value={answer.text || ""}
                       readOnly={currentType === "truefalse"}
@@ -733,7 +770,9 @@ export default function Intrebari({
                       placeholder={`Varianta ${index + 1}`}
                     />
 
-                    {answer.correct && <span className="pte-correct-label">Răspuns corect</span>}
+                    {currentType !== "truefalse" && <MediaPicker key={`${selectedQuestion.id}-${index}`} ids={answer.mediaId?[answer.mediaId]:[]} label="Imagine opțională" forceOpen={format==="visual"} onChange={ids=>updateQuestion(selectedIndex,q=>({answers:q.answers.map((a,i)=>i===index?{...a,mediaId:ids[0]||null,text:a.text || (ids.length?`Varianta ${index+1}`:"")}:a)}))}/>}
+                    </div>
+                    {currentType === "ordering" ? <div><button type="button" disabled={index===0} onClick={()=>reorderAnswers(index,index-1)} aria-label="Mută în sus">↑</button><button type="button" disabled={index===displayedAnswers.length-1} onClick={()=>reorderAnswers(index,index+1)} aria-label="Mută în jos">↓</button></div> : answer.correct && <span className="pte-correct-label">Răspuns corect</span>}
 
                     {currentType !== "truefalse" && (
                       <button
@@ -760,7 +799,7 @@ export default function Intrebari({
                     Adaugă variantă de răspuns
                   </button>
                 )}
-              </div>
+              </div>}
 
               <div className="pte-explanation">
                 <button

@@ -31,7 +31,8 @@
     "nodemailer": "^10.2.1",
     "pdf-parse": "1.1.1",
     "pg": "^8.23.0",
-    "read-excel-file": "^9.3.14"
+    "read-excel-file": "^9.3.14",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "nodemon": "3.1.11"

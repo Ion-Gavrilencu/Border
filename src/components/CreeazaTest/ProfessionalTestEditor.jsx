@@ -1,3 +1,6 @@
+import {isInteractive,interactiveLabel,configError} from "../testare/interactiveQuestionUtils";
+import {InteractiveReview} from "../testare/InteractiveQuestion";
+import { MediaGallery, MediaImage } from "../testare/TestMedia";
 import DetaliiTest from "./DetaliiTest";
 import Intrebari from "./Intrebari";
 import QuestionBank from "../testare/QuestionBank";
@@ -57,6 +60,7 @@ const DEFAULT = {
   idleAutoFinish: false,
   notifyResult: false,
   monitorTabs: false,
+  integrityPolicy: "INHERIT",
   tabWarningLimit: 3,
   passThreshold: 50,
   maxGrade: 10,
@@ -366,6 +370,8 @@ export default function ProfessionalTestEditor({
     globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const questionType = (q) => {
     const type = q?.type ?? q?.question_type;
+    if (isInteractive(type)) return type.toLowerCase();
+    if (type === "ordering" || type === "ORDERING") return "ordering";
     if (type === "multiple" || type === "MULTIPLE_CHOICE") return "multiple";
     if (type === "truefalse" || type === "TRUE_FALSE") return "truefalse";
     return "single";
@@ -374,6 +380,7 @@ export default function ProfessionalTestEditor({
     if (!String(q?.text || "").trim() || !(Number(q?.points ?? 1) > 0)) return false;
     const answers = Array.isArray(q.answers) ? q.answers : [];
     const type = questionType(q);
+    if(isInteractive(type)) return !configError({...q,type});
     const correctCount = answers.filter((a) => a.correct).length;
     if (type === "truefalse") {
       return (
@@ -386,7 +393,7 @@ export default function ProfessionalTestEditor({
     return (
       answers.length >= 2 &&
       answers.every((a) => String(a.text || "").trim()) &&
-      (type === "multiple" ? correctCount >= 1 : correctCount === 1)
+      (type === "ordering" || (type === "multiple" ? correctCount >= 1 : correctCount === 1))
     );
   };
   const selectedIndex = Math.max(
@@ -423,7 +430,7 @@ export default function ProfessionalTestEditor({
   const updateQuestion = (index, patch) =>
     setForm((f) => ({
       ...f,
-      questions: f.questions.map((q, i) => (i === index ? { ...q, ...patch } : q)),
+      questions: f.questions.map((q, i) => (i === index ? { ...q, ...(typeof patch === "function" ? patch(q) : patch) } : q)),
     }));
   const removeQuestion = (index) => {
     setForm((f) => ({ ...f, questions: f.questions.filter((_, i) => i !== index) }));
@@ -472,7 +479,7 @@ export default function ProfessionalTestEditor({
     }));
   };
   const changeQuestionType = (index, type) => {
-    if (!["single", "multiple", "truefalse"].includes(type)) return;
+    if (!["single", "multiple", "truefalse", "ordering"].includes(type)) return;
     setForm((current) => ({
       ...current,
       questions: current.questions.map((q, i) => {
@@ -576,8 +583,8 @@ export default function ProfessionalTestEditor({
           MANUAL: "Manual",
         }[form.revealAnswers ?? (form.showCorrect ? "AFTER_SUBMISSION" : "NEVER")],
       ],
-      ["Monitorizare file", yesNo(form.monitorTabs)],
-      ["Prag avertizare", form.monitorTabs ? form.tabWarningLimit : "—"],
+      ["Integritatea examinării", ({INHERIT:"Setări generale",OFF:"Părăsire permisă",MONITOR_ONLY:"Monitorizare",WARNING:"Avertizare",AUTO_FINISH:"Finalizare imediată"})[form.integrityPolicy ?? "INHERIT"]],
+      ["Prag avertizare", form.integrityPolicy === "WARNING" ? form.tabWarningLimit : "—"],
       [
         "Inactivitate",
         Number(form.idleWarningMinutes) ? `${form.idleWarningMinutes} min` : "Dezactivată",
@@ -682,7 +689,7 @@ export default function ProfessionalTestEditor({
                   <div>
                     <h3>Întrebarea {index + 1}</h3>
                     <p>
-                      {questionType(question) === "multiple"
+                      {isInteractive(questionType(question)) ? interactiveLabel(questionType(question)) : questionType(question) === "ordering" ? "Ordonare" : questionType(question) === "multiple"
                         ? "Răspuns multiplu"
                         : questionType(question) === "truefalse"
                           ? "Adevărat sau fals"
@@ -693,7 +700,8 @@ export default function ProfessionalTestEditor({
                     {question.points ?? "—"} {Number(question.points) === 1 ? "punct" : "puncte"}
                   </span>
                 </div>
-                <p className="pte-ro-question-text">{question.text}</p>
+                <p className="pte-ro-question-text">{question.text}</p>{questionType(question)!=="hotspot"&&<MediaGallery ids={question.mediaIds||[]}/>}
+                {isInteractive(questionType(question))&&<InteractiveReview question={question} reveal/>}
                 <ul className="pte-ro-answers">
                   {(question.answers || []).map((answer, answerIndex) => (
                     <li
@@ -705,7 +713,7 @@ export default function ProfessionalTestEditor({
                       ) : (
                         <Circle size={20} aria-hidden="true" />
                       )}
-                      <span>{answer.text}</span>
+                      <div>{answer.text}<MediaImage id={answer.mediaId}/></div>
                       {answer.correct && <small>Corect</small>}
                     </li>
                   ))}

@@ -920,3 +920,26 @@
     font-size: 11px;
   }
 }
+
+/* BORDER IV — responsive institutional refresh; scoped to this module */
+.pt-ia-page { --biv-line:#d9e2ec; --biv-ink:#172b46; --biv-accent:#2458a6; color:var(--biv-ink); min-width:0; }
+.pt-ia-page .pt-ia-panel,
+.pt-ia-page .pt-ia-stat { border-radius:14px; border-color:var(--biv-line); box-shadow:0 2px 10px #162b4510; min-width:0; }
+.pt-ia-page :is(h1,h2,h3) { letter-spacing:-.025em; overflow-wrap:anywhere; }
+.pt-ia-page :is(button,a,input,select,textarea):focus-visible { outline:3px solid #4b83ce; outline-offset:3px; }
+.pt-ia-page :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { min-width:0; max-width:100%; font-size:14px; }
+.pt-ia-page :is(button,select) { font-family:inherit; }
+.pt-ia-page :is(th,td) { overflow-wrap:anywhere; }
+.pt-ia-page .pt-ia-filters { min-width:0; }
+@media(max-width:760px) {
+ .pt-ia-page { padding-inline:clamp(8px,2.5vw,18px); }
+ .pt-ia-page .pt-ia-layout { min-width:0; }
+ .pt-ia-page :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { font-size:16px; }
+ .pt-ia-page :is(button,select) { min-height:40px; }
+ .pt-ia-page .pt-ia-filters { flex-wrap:wrap; }
+}
+@media(prefers-reduced-motion:reduce) { .pt-ia-page *,.pt-ia-page *::before,.pt-ia-page *::after { animation-duration:.01ms!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }
+
+@media(max-width:1100px) { .pt-ia-page .pt-ia-layout { grid-template-columns:minmax(0,1fr); } }
+
+.pt-ia-spark { display:none; }

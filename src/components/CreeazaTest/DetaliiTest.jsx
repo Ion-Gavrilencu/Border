@@ -255,13 +255,17 @@ export default function DetaliiTest({ form, set }) {
           {...toggle("notifyResult")}
           label="Notifică participantul la finalizare (în aplicație)"
         />
-        <Switch
-          {...toggle("monitorTabs")}
-          label="Monitorizează ascunderea filei"
-          hint="Participantul este informat. Evenimentele nu dovedesc fraudă și nu finalizează automat testul."
-        />
+        <Field label="Politica de integritate" hint="Regula se salvează la începerea încercării.">
+          <select value={form.integrityPolicy ?? "INHERIT"} onChange={e => set("integrityPolicy",e.target.value)}>
+            <option value="INHERIT">Utilizează setările generale</option>
+            <option value="OFF">Părăsirea permisă</option>
+            <option value="MONITOR_ONLY">Doar monitorizare</option>
+            <option value="WARNING">Avertizare</option>
+            <option value="AUTO_FINISH">Finalizare automată imediată</option>
+          </select>
+        </Field>
         <Field label="Prag de avertizare">
-          <select {...bind("tabWarningLimit")} disabled={!form.monitorTabs}>
+          <select {...bind("tabWarningLimit")} disabled={form.integrityPolicy !== "WARNING"}>
             {[1, 2, 3, 5, 10].map((n) => (
               <option key={n} value={n}>
                 {n}

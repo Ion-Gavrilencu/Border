@@ -1461,3 +1461,25 @@
     content: "Integritate";
   }
 }
+
+/* BORDER IV — responsive institutional refresh; scoped to this module */
+.pt-reports-page { --biv-line:#d9e2ec; --biv-ink:#172b46; --biv-accent:#2458a6; color:var(--biv-ink); min-width:0; }
+.pt-reports-page .pt-reports-panel,
+.pt-reports-page .pt-r-stat,
+.pt-reports-page .pt-r-mobile-card { border-radius:14px; border-color:var(--biv-line); box-shadow:0 2px 10px #162b4510; min-width:0; }
+.pt-reports-page :is(h1,h2,h3) { letter-spacing:-.025em; overflow-wrap:anywhere; }
+.pt-reports-page :is(button,a,input,select,textarea):focus-visible { outline:3px solid #4b83ce; outline-offset:3px; }
+.pt-reports-page :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { min-width:0; max-width:100%; font-size:14px; }
+.pt-reports-page :is(button,select) { font-family:inherit; }
+.pt-reports-page :is(th,td) { overflow-wrap:anywhere; }
+.pt-reports-page .pt-reports-filters { min-width:0; }
+@media(max-width:760px) {
+ .pt-reports-page { padding-inline:clamp(8px,2.5vw,18px); }
+ .pt-reports-page .pt-reports-layout { min-width:0; }
+ .pt-reports-page :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { font-size:16px; }
+ .pt-reports-page :is(button,select) { min-height:40px; }
+ .pt-reports-page .pt-reports-filters { flex-wrap:wrap; }
+}
+@media(prefers-reduced-motion:reduce) { .pt-reports-page *,.pt-reports-page *::before,.pt-reports-page *::after { animation-duration:.01ms!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }
+
+@media(max-width:1100px) { .pt-reports-page .pt-reports-layout { grid-template-columns:minmax(0,1fr); } }

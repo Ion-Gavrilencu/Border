@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import PreviewTestModal from "./PreviewTestModal";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import ProfessionalTestEditor from "./ProfessionalTestEditor";
@@ -92,12 +92,16 @@ const newTestDefaults = (p = {}, now = new Date()) => {
   return out;
 };
 
+import {isInteractive,normalizeConfig,configError} from "../testare/interactiveQuestionUtils";
+
 const numericId = (id) => /^\d+$/.test(String(id)) && Number(id) > 0;
 const mapQuestion = (q) => ({
   id: Number(q.id),
   text: q.question_text,
+  mediaIds: q.media_ids || [],
+  interactiveConfig: q.interactive_config ?? null,
   type:
-    q.question_type === "TRUE_FALSE"
+    isInteractive(q.question_type) ? q.question_type.toLowerCase() : q.question_type === "ORDERING" ? "ordering" : q.question_type === "TRUE_FALSE"
       ? "truefalse"
       : q.question_type === "MULTIPLE_CHOICE"
         ? "multiple"
@@ -105,9 +109,10 @@ const mapQuestion = (q) => ({
   points: Number(q.points),
   explanation: q.explanation || "",
   legalReference: q.legal_reference || "",
-  answers: (q.options || []).map((o) => ({ text: o.option_text, correct: o.is_correct })),
+  answers: (q.options || []).map((o) => ({ text: o.option_text, mediaId: o.media_id || null, correct: o.is_correct })),
 });
 const mapForm = (v, questions) => ({
+  generationRules: v.generation_rules || [],
   title: v.title || "",
   category: v.category || "",
   description: v.description || "",
@@ -120,6 +125,7 @@ const mapForm = (v, questions) => ({
   idleAutoFinish: v.idle_auto_finish === true,
   notifyResult: v.notify_result === true,
   monitorTabs: v.monitor_tabs ?? false,
+  integrityPolicy: v.integrity_policy ?? "INHERIT",
   tabWarningLimit: v.tab_warning_limit ?? 3,
   retryIntervalHours: Number(v.retry_interval_hours ?? 0),
   passThreshold: Number(v.passing_percentage),
@@ -140,16 +146,18 @@ const mapForm = (v, questions) => ({
 });
 const questionPayload = (q) => ({
   question_type:
-    q.type === "truefalse"
+    isInteractive(q.type) ? q.type.toUpperCase() : q.type === "ordering" ? "ORDERING" : q.type === "truefalse"
       ? "TRUE_FALSE"
       : q.type === "multiple"
         ? "MULTIPLE_CHOICE"
         : "SINGLE_CHOICE",
   question_text: q.text.trim(),
+  media_ids: q.mediaIds || [],
+  interactive_config: isInteractive(q.type) ? normalizeConfig(q.type.toUpperCase(),q.interactiveConfig,q.mediaIds||[]) : null,
   points: Number(q.points),
   explanation: q.explanation || null,
   legal_reference: q.legalReference || null,
-  options: (q.answers || []).map((a) => ({ option_text: a.text.trim(), is_correct: !!a.correct })),
+  options: (isInteractive(q.type) ? [] : q.answers || []).map((a) => ({ option_text: a.text.trim(), media_id: a.mediaId || null, is_correct: q.type === "ordering" || !!a.correct })),
 });
 const settings = (form) => ({
   duration_minutes: Number(form.duration),
@@ -160,7 +168,8 @@ const settings = (form) => ({
   idle_warning_minutes: Number(form.idleWarningMinutes ?? 0),
   idle_auto_finish: !!form.idleAutoFinish && Number(form.idleWarningMinutes) > 0,
   notify_result: !!form.notifyResult,
-  monitor_tabs: !!form.monitorTabs,
+  integrity_policy: (form.integrityPolicy ?? "INHERIT") === "INHERIT" ? null : form.integrityPolicy,
+  monitor_tabs: !["OFF","INHERIT"].includes(form.integrityPolicy ?? "INHERIT"),
   tab_warning_limit: Number(form.tabWarningLimit ?? 3),
   retry_interval_hours: Number(form.retryIntervalHours ?? 0),
   passing_percentage: Number(form.passThreshold),
@@ -184,6 +193,7 @@ export default function ProfessionalTestEditorPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const assignmentOnly = searchParams.get("mod") === "atribuire";
+  const assignmentRequestKeys = useRef(new Map());
   const [initialData, setInitialData] = useState(null);
   const [readOnly, setReadOnly] = useState(false);
   const [recipients, setRecipients] = useState([]);
@@ -322,7 +332,7 @@ export default function ProfessionalTestEditorPage() {
       throw new Error(
         "Întrebările cu răspuns deschis necesită evaluare manuală și nu sunt încă suportate de API.",
       );
-    if (form.questions.some((q) => !q.text?.trim() || !q.answers?.length))
+    if (form.questions.some((q) => !q.text?.trim() || (isInteractive(q.type) ? !!configError(q) : !q.answers?.length)))
       throw new Error("Completează întrebările înainte de salvare.");
     let versionId = isNew ? null : Number(testId);
     if (!versionId) {
@@ -389,8 +399,10 @@ export default function ProfessionalTestEditorPage() {
         const imported = (preview.questions || []).map((q) => ({
           id: globalThis.crypto?.randomUUID?.() || `import-${Date.now()}-${Math.random()}`,
           text: q.question_text,
+  mediaIds: q.media_ids || [],
+  interactiveConfig: q.interactive_config ?? null,
           type:
-            q.question_type === "TRUE_FALSE"
+            isInteractive(q.question_type) ? q.question_type.toLowerCase() : q.question_type === "ORDERING" ? "ordering" : q.question_type === "TRUE_FALSE"
               ? "truefalse"
               : q.question_type === "MULTIPLE_CHOICE"
                 ? "multiple"
@@ -398,7 +410,7 @@ export default function ProfessionalTestEditorPage() {
           points: Number(q.points || 1),
           explanation: q.explanation || "",
           legalReference: q.legal_reference || "",
-          answers: (q.options || []).map((o) => ({ text: o.option_text, correct: !!o.is_correct })),
+          answers: (q.options || []).map((o) => ({ text: o.option_text, mediaId: o.media_id || null, correct: !!o.is_correct })),
         }));
         if (!imported.length) throw new Error("Documentul nu conține întrebări valide.");
         if (
@@ -415,6 +427,8 @@ export default function ProfessionalTestEditorPage() {
     picker.click();
   };
   const exportQuestions = async (questions) => {
+    if (questions?.some(q=>q.type === "ordering" || isInteractive(q.type))) { window.alert("Exportul XLSX nu poate păstra cheile întrebărilor interactive. Folosește banca de întrebări."); return; }
+    if(questions?.some(q=>q.mediaIds?.length||q.answers?.some(a=>a.mediaId))&&!window.confirm("Exportul XLSX include doar textul și punctajul, nu imaginile. Continui?"))return;
     if (!questions?.length) throw new Error("Nu există întrebări de exportat.");
     // Necesită: npm install exceljs (în proiectul frontend).
     const ExcelJS = (await import("exceljs")).default;
@@ -433,7 +447,7 @@ export default function ProfessionalTestEditorPage() {
     sheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF2457D6" } };
     questions.forEach((q, index) => {
       const type =
-        q.type === "truefalse"
+        isInteractive(q.type) ? q.type.toUpperCase() : q.type === "ordering" ? "ORDERING" : q.type === "truefalse"
           ? "Adevărat sau fals"
           : q.type === "multiple"
             ? "Răspuns multiplu"
@@ -510,6 +524,9 @@ export default function ProfessionalTestEditorPage() {
     ) {
       throw new Error("Lista conține destinatari invalizi.");
     }
+    if (assignmentOnly && !window.confirm(
+      "Confirmi o atribuire independentă pentru destinatarii selectați? Dacă există o atribuire activă, aceasta rămâne disponibilă conform propriilor reguli. Rezultatele anterioare nu se modifică."
+    )) throw new Error("Atribuirea a fost anulată.");
     // Pentru versiuni publicate nu modificăm întrebările sau regulile testului.
     const saved = assignmentOnly
       ? { versionId: Number(testId), questions: [] }
@@ -517,7 +534,7 @@ export default function ProfessionalTestEditorPage() {
     const { versionId, questions } = saved;
     if (!assignmentOnly) await publishTestVersion(versionId);
     for (const target of targets) {
-      await assignTestVersion(versionId, {
+      const payload = {
         ...target,
         available_from: new Date(form.availableFrom).toISOString(),
         deadline_at: new Date(form.availableUntil).toISOString(),
@@ -527,6 +544,15 @@ export default function ProfessionalTestEditorPage() {
         block_after_expiry: form.blockAfterExpiry !== false,
         allow_retake: form.allowRetake !== false,
         show_in_assigned_tests: form.showInAssignedTests !== false,
+        allow_repeat: assignmentOnly,
+      };
+      const signature = JSON.stringify([versionId, payload]);
+      if (!assignmentRequestKeys.current.has(signature)) {
+        assignmentRequestKeys.current.set(signature, globalThis.crypto.randomUUID());
+      }
+      await assignTestVersion(versionId, {
+        ...payload,
+        request_key: assignmentRequestKeys.current.get(signature),
       });
     }
     navigate("/testare");
@@ -542,6 +568,7 @@ export default function ProfessionalTestEditorPage() {
   if (initialData === null) return <main style={{ padding: 24 }}>Se încarcă editorul...</main>;
   return (
     <>
+      {!!initialData.generationRules?.length && <aside role="note" style={{margin:"12px auto",maxWidth:1100,padding:14,border:"1px solid #dce5f0",borderRadius:10,background:"#f2f7ff",color:"#17324e"}}><strong>Test dinamic — {initialData.generationRules.reduce((n,r)=>n+Number(r.quota),0)} întrebări per încercare</strong><p>Banca versiunii conține {initialData.questions.length} întrebări. Cotele sunt păstrate la publicare și la fiecare încercare. Lasă limita generală la 0; nu adăuga întrebări în afara cotelor și nu modifica punctajul cotelor.</p></aside>}
       <ProfessionalTestEditor
         initialData={initialData}
         assignmentOnly={assignmentOnly}

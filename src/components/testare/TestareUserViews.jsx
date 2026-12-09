@@ -404,7 +404,7 @@ export default function TestareUserViews({
                   ? "Promovat"
                   : isFailed
                     ? "Nepromovat"
-                    : "Finalizat"
+                    : item.manual_pending ? "În evaluare manuală" : "Finalizat"
                 : state === "expired"
                   ? "Expirat"
                   : state === "scheduled"
@@ -444,6 +444,9 @@ export default function TestareUserViews({
 
                   <div className="ptuv-card-main">
                     <h3>{getTitle(item)}</h3>
+                    {item?.assignment_id != null && (
+                      <span className="ptuv-assignment-reference">Evaluarea nr. {item.assignment_id}</span>
+                    )}
 
                     <div className="ptuv-chips">
                       {item?.version_number != null && (

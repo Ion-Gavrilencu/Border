@@ -234,7 +234,7 @@ const confirmImport = asyncRoute(async (req, res) => {
   try {
     await client.query("BEGIN");
     const result = await client.query(
-      `SELECT v.status,t.created_by,t.archived_at FROM professional_test_versions v JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1 FOR UPDATE OF v`,
+      `SELECT v.status,t.created_by,t.archived_at FROM professional_test_versions v JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1 FOR UPDATE OF v FOR SHARE OF t`,
       [versionId],
     );
     const v = result.rows[0];

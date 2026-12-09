@@ -7,6 +7,8 @@ export function integrityCount(row) {
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 const threshold = (row) => {
+  if (row.integrity_policy === "AUTO_FINISH") return 1;
+  if (row.integrity_policy === "MONITOR_ONLY" || row.integrity_policy === "OFF") return null;
   const n = Number(row.tab_warning_limit);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 };
@@ -15,7 +17,7 @@ const stateOf = (row) => {
   const count = integrityCount(row);
   if (row.monitor_tabs !== true || count === null) return "unknown";
   if (count === 0) return "zero";
-  return threshold(row) !== null && count >= threshold(row) ? "threshold" : "events";
+  return threshold(row) !== null && (row.integrity_policy === "WARNING" ? count > threshold(row) : count >= threshold(row)) ? "threshold" : "events";
 };
 export function integrityMatches(row, filter) {
   const state = stateOf(row);
@@ -33,6 +35,9 @@ export function integrityLabel(row) {
     threshold: "Prag atins",
   }[stateOf(row)];
 }
+const policyLabel = (p) => ({OFF:"Părăsire permisă",MONITOR_ONLY:"Monitorizare",WARNING:"Avertizare",AUTO_FINISH:"Finalizare imediată"})[p] || "Necunoscută (istoric)";
+const kindLabel = (k) => ({PAGE_HIDDEN:"Filă ascunsă",PAGE_LEFT:"Părăsirea paginii",PAGE_REOPENED:"Redeschidere / schimbare sesiune"})[k] || "Eveniment de integritate (istoric)";
+const actionLabel = (a) => ({RECORDED:"Înregistrat",WARNED:"Avertisment",FINALIZED:"Finalizare automată"})[a] || "Necunoscută (istoric)";
 const dateText = (value) => {
   const d = new Date(value);
   return Number.isFinite(d.getTime())
@@ -57,7 +62,8 @@ export default function IntegrityReport({ row, name, title }) {
   const count = integrityCount(row);
   const limit = threshold(row);
   const times = Array.isArray(row.tab_event_times) ? row.tab_event_times : [];
-  const canReport = row.monitor_tabs === true && count !== null;
+  const events = Array.isArray(row.integrity_events) && row.integrity_events.length ? row.integrity_events : times.map(t=>({created_at:t}));
+  const canReport = (row.monitor_tabs === true || count > 0) && count !== null;
   const exportReport = () => {
     const lines = [
       [
@@ -68,17 +74,23 @@ export default function IntegrityReport({ row, name, title }) {
         "Total evenimente",
         "Prag",
         "Evenimente incluse",
-        "Data/ora (Europe/Chisinau)",
+        "Data/ora (Europe/Chisinau)", "Politica încercării", "Tip eveniment", "Politica evenimentului", "Nr. incident", "Acțiune", "Motiv finalizare",
       ],
-      ...(times.length ? times : [null]).map((t) => [
+      ...(events.length ? events : [null]).map((event) => [
         row.attempt_id ?? row.id,
         name,
         title,
         integrityLabel(row),
         count,
         limit,
-        times.length,
-        t ? dateText(t) : "",
+        events.length,
+        event ? dateText(event.created_at) : "",
+        policyLabel(row.integrity_policy),
+        event ? kindLabel(event.event_kind) : "",
+        event ? policyLabel(event.applied_policy) : "",
+        event?.event_number,
+        event ? actionLabel(event.action_taken) : "",
+        row.completion_reason,
       ]),
     ];
     const url = URL.createObjectURL(
@@ -138,24 +150,25 @@ export default function IntegrityReport({ row, name, title }) {
                 <strong>{count}</strong>
               </div>
               <div>
-                <small>Prag de avertizare</small>
+                <small>{row.integrity_policy === "WARNING" ? "Avertismente permise" : "Prag"}</small>
                 <strong>{limit ?? "—"}</strong>
               </div>
             </div>
             <p className={`pt-integrity-state is-${state}`}>{integrityLabel(row)}</p>
+            <p>Politica: {policyLabel(row.integrity_policy)} · Motiv finalizare: {row.completion_reason || "—"}</p>
             <h3>Istoricul evenimentelor</h3>
-            {count > times.length && (
+            {count > events.length && (
               <p>
-                Se afișează {times.length} dintre cele {count} evenimente (maximum 100, cele mai
+                Se afișează {events.length} dintre cele {count} evenimente (maximum 100, cele mai
                 recente).
               </p>
             )}
-            {times.length ? (
+            {events.length ? (
               <ol className="pt-integrity-events">
-                {times.map((t, i) => (
-                  <li key={`${t}-${i}`}>
-                    <span>Fila testului a fost ascunsă</span>
-                    <time>{dateText(t)}</time>
+                {events.map((event, i) => (
+                  <li key={`${event.created_at}-${i}`}>
+                    <span>{event.event_number ? `#${event.event_number} · ` : ""}{kindLabel(event.event_kind)} · {actionLabel(event.action_taken)}</span>
+                    <time>{dateText(event.created_at)}</time>
                   </li>
                 ))}
               </ol>

@@ -1,0 +1,10 @@
+import React, {useRef} from 'react';
+import {MediaImage} from './TestMedia';
+import './OrderingAnswer.css';
+export default function OrderingAnswer({options,selected,onChange,disabled=false,attemptId}) {
+ const drag=useRef(null), byId=new Map(options.map(o=>[o.id,o]));
+ const ids=selected.filter(id=>byId.has(id));
+ const move=(from,to)=>{if(disabled||from<0||to<0||from>=ids.length||to>=ids.length||from===to)return;const n=[...ids];n.splice(to,0,n.splice(from,1)[0]);onChange(n);};
+ const content=o=><div className="bt-order-content">{o.text}{o.mediaId&&<MediaImage id={o.mediaId} attemptId={attemptId}/>}</div>;
+ return <div className="bt-ordering"><strong>Elemente disponibile</strong>{options.filter(o=>!ids.includes(o.id)).map(o=><div className="bt-order-row" key={o.id}>{content(o)}<button type="button" disabled={disabled} onClick={()=>onChange([...ids,o.id])}>Adaugă</button></div>)}<strong>Ordinea ta ({ids.length}/{options.length})</strong>{!ids.length&&<p>Adaugă elementele în succesiunea dorită.</p>}{ids.map((id,i)=><div className="bt-order-row" key={id} onDragOver={e=>{if(!disabled)e.preventDefault();}} onDrop={e=>{e.preventDefault();if(drag.current!=null)move(ids.indexOf(drag.current),i);drag.current=null;}}><span className="bt-order-number" draggable={!disabled} onDragStart={e=>{drag.current=id;e.dataTransfer.setData('text/plain',id);}} onDragEnd={()=>{drag.current=null;}}>{i+1}</span>{content(byId.get(id))}<div className="bt-order-actions"><button type="button" aria-label={`Mută elementul ${i+1} în sus`} disabled={disabled||i===0} onClick={()=>move(i,i-1)}>↑</button><button type="button" aria-label={`Mută elementul ${i+1} în jos`} disabled={disabled||i===ids.length-1} onClick={()=>move(i,i+1)}>↓</button><button type="button" aria-label={`Elimină elementul ${i+1}`} disabled={disabled} onClick={()=>onChange(ids.filter(x=>x!==id))}>×</button></div></div>)}<button type="button" disabled={disabled||!ids.length} onClick={()=>onChange([])}>Resetează ordinea</button><small role="status">{ids.length===options.length?'Succesiune completă.':'Selectează toate elementele pentru punctaj.'}</small></div>;
+}

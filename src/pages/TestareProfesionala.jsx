@@ -1,12 +1,11 @@
+import ManagerAttemptDialog from "../components/testare/ManagerAttemptDialog";
 import TestareUserViews from "../components/testare/TestareUserViews";
 import PanouGeneral from "../components/testare/PanouGeneral";
 import ListaTeste from "../components/testare/ListaTeste";
 import Incercari from "../components/testare/Incercari";
 import Atribuiri from "../components/testare/Atribuiri";
 import Rezultate from "../components/testare/Rezultate";
-import QuestionBank from "../components/testare/QuestionBank";
-import SetariTestare from "../components/testare/SetariTestare";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   ClipboardList,
@@ -18,7 +17,8 @@ import {
   Pencil,
   ArrowRight,
   Eye,
-  Trash2,
+  Archive,
+  ArchiveRestore,
   Clock3,
   CheckCircle2,
   FileCheck2,
@@ -46,7 +46,8 @@ import {
   getManagedTests,
   getDashboardStats,
   startProfessionalTest,
-  deleteProfessionalTest,
+  archiveProfessionalTest,
+  restoreProfessionalTest,
   getManagedTestResults,
   getVersionAssignments,
 } from "../services/professionalTestingService";
@@ -72,6 +73,14 @@ const versionIdOf = (item) =>
 // Fiecare atribuire rămâne o intrare independentă.
 const groupAssigned = (items) => items;
 const assignmentIdOf = (item) => item?.assignment_id ?? null;
+
+// Load administrative screens on demand; the exam entry stays in the main chunk.
+const ProfessionalDevelopment = lazy(() => import("../components/testare/ProfessionalDevelopment"));
+const QuestionBank = lazy(() => import("../components/testare/QuestionBank"));
+const SetariTestare = lazy(() => import("../components/testare/SetariTestare"));
+function DeferredSection({children}) {
+  return <Suspense fallback={<div className="pt-deferred-loading" role="status">Se încarcă secțiunea…</div>}>{children}</Suspense>;
+}
 
 function TestareProfesionala() {
   const navigate = useNavigate();
@@ -107,10 +116,19 @@ function TestareProfesionala() {
   const [settingsSection, setSettingsSection] = useState("general");
   const [reportSearch, setReportSearch] = useState("");
   const [reportTest, setReportTest] = useState("all");
+  const [historyTestId, setHistoryTestId] = useState(null);
+  const [managerAttemptId,setManagerAttemptId]=useState(null);
+  useEffect(()=>{const id=new URLSearchParams(location.search).get('evaluare');if(canManage&&id&&/^[1-9]\d*$/.test(id)){setManagerAttemptId(id);setTab('attempts');}},[location.search,canManage]);
   const [reportPage, setReportPage] = useState(1);
   const [assigned, setAssigned] = useState([]);
   const [results, setResults] = useState([]);
   const [managed, setManaged] = useState([]);
+  const [archived, setArchived] = useState([]);
+  const [archiveView, setArchiveView] = useState("active");
+  const historyTests = useMemo(() => [...managed, ...archived].flatMap(test => {
+    const ids = Array.isArray(test.history_version_ids) ? test.history_version_ids : [versionIdOf(test)];
+    return ids.filter(id => id != null).map(id => ({ ...test, version_id: id }));
+  }), [managed, archived]);
   const [dashboardMetrics, setDashboardMetrics] = useState(null);
   const [dashboardMetricsError, setDashboardMetricsError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -125,10 +143,11 @@ function TestareProfesionala() {
     setError("");
     try {
       setDashboardMetricsError("");
-      const [a, r, m, statsResponse] = await Promise.all([
+      const [a, r, m, ar, statsResponse] = await Promise.all([
         getAssignedTests(),
         getMyTestResults(),
         canManage ? getManagedTests() : Promise.resolve({ tests: [] }),
+        canManage ? getManagedTests("archived") : Promise.resolve({ tests: [] }),
         canManage
           ? getDashboardStats().catch((err) => {
               setDashboardMetricsError(messageOf(err));
@@ -139,6 +158,7 @@ function TestareProfesionala() {
       setAssigned(groupAssigned(rowsOf(a, "tests")));
       setResults(rowsOf(r, "results"));
       setManaged(rowsOf(m, "tests"));
+      setArchived(rowsOf(ar, "tests"));
       setDashboardMetrics(statsResponse?.stats ?? null);
     } catch (err) {
       setError(messageOf(err));
@@ -186,6 +206,7 @@ function TestareProfesionala() {
     navigate("/testare?tab=assigned", { replace: true });
   };
   const changeTab = (id) => {
+    setHistoryTestId(null);
     if (id !== "assigned" && fromNotification) {
       navigate("/testare", { replace: true });
     }
@@ -202,8 +223,7 @@ function TestareProfesionala() {
   };
 
   const openAssignedTest = (item) => {
-    if (item.monitor_tabs === true) setIntegrityTarget(item);
-    else void beginAssignedTest(item);
+    setIntegrityTarget(item);
   };
   const beginAssignedTest = async (item) => {
     const versionId = versionIdOf(item);
@@ -211,12 +231,13 @@ function TestareProfesionala() {
     if (versionId == null || assignmentId == null || startingId != null) return;
     setStartingId(String(assignmentId));
     try {
-      const data = await startProfessionalTest(versionId, assignmentId);
+      const data = await startProfessionalTest(versionId, assignmentId, {policy:item.integrity_policy, warningLimit:item.tab_warning_limit});
       const attemptId = data?.attempt?.id;
       if (attemptId == null) throw new Error("Serverul nu a returnat ID-ul încercării.");
       navigate(`/testare/incercari/${encodeURIComponent(attemptId)}`);
     } catch (err) {
       toast.error(err?.response?.data?.message || err.message || "Nu s-a putut începe testul.");
+      if (err?.response?.data?.code === "INTEGRITY_POLICY_CHANGED") await load();
     } finally {
       setStartingId(null);
     }
@@ -250,9 +271,11 @@ function TestareProfesionala() {
     const testId = deleteTarget.id;
     setDeleting(true);
     try {
-      await deleteProfessionalTest(testId);
+      const restoring = Boolean(deleteTarget.archived_at);
+      if (restoring) await restoreProfessionalTest(testId);
+      else await archiveProfessionalTest(testId);
       setDeleteTarget(null);
-      toast.success("Testul și toate datele asociate au fost șterse definitiv.");
+      toast.success(restoring ? "Test restaurat." : "Test arhivat. Istoricul a fost păstrat.");
       await load();
     } catch (err) {
       toast.error(messageOf(err));
@@ -263,7 +286,7 @@ function TestareProfesionala() {
 
   const loadAttempts = useCallback(async () => {
     if (!canManage) return;
-    const versions = [...new Set(managed.map(versionIdOf).filter((id) => id != null))];
+    const versions = [...new Set(historyTests.map(versionIdOf).filter((id) => id != null))];
     setAttemptLoading(true);
     setAttemptError("");
     try {
@@ -276,7 +299,7 @@ function TestareProfesionala() {
           return;
         }
         const version = versions[index];
-        const test = managed.find((item) => String(versionIdOf(item)) === String(version));
+        const test = historyTests.find((item) => String(versionIdOf(item)) === String(version));
         rowsOf(outcome.value, "results").forEach((attempt) =>
           rows.push({
             ...attempt,
@@ -296,7 +319,7 @@ function TestareProfesionala() {
     } finally {
       setAttemptLoading(false);
     }
-  }, [canManage, managed]);
+  }, [canManage, historyTests]);
 
   useEffect(() => {
     if ((tab === "attempts" || tab === "reports") && canManage && !loading) loadAttempts();
@@ -304,7 +327,7 @@ function TestareProfesionala() {
 
   const loadAssignments = useCallback(async () => {
     if (!canManage) return;
-    const versions = [...new Set(managed.map(versionIdOf).filter((id) => id != null))];
+    const versions = [...new Set(historyTests.map(versionIdOf).filter((id) => id != null))];
     setAssignmentLoading(true);
     setAssignmentError("");
     try {
@@ -317,7 +340,7 @@ function TestareProfesionala() {
           return;
         }
         const versionId = versions[index];
-        const test = managed.find((item) => String(versionIdOf(item)) === String(versionId));
+        const test = historyTests.find((item) => String(versionIdOf(item)) === String(versionId));
         rowsOf(response.value, "assignments").forEach((assignment) =>
           all.push({
             ...assignment,
@@ -337,7 +360,7 @@ function TestareProfesionala() {
     } finally {
       setAssignmentLoading(false);
     }
-  }, [canManage, managed]);
+  }, [canManage, historyTests]);
 
   useEffect(() => {
     if (tab === "assignments" && canManage && !loading) loadAssignments();
@@ -348,6 +371,7 @@ function TestareProfesionala() {
     ...(canManage ? [{ id: "dashboard", label: "Panou general", icon: LayoutDashboard }] : []),
     { id: "assigned", label: "Testele mele", icon: ClipboardList },
     { id: "results", label: "Rezultatele mele", icon: Trophy },
+    { id: "development", label: "Dezvoltare profesională", icon: GraduationCap },
     ...(canManage
       ? [
           { id: "manage", label: "Teste", icon: GraduationCap },
@@ -418,19 +442,22 @@ function TestareProfesionala() {
       `${item.user_name_snapshot ?? ""} ${item.test_title ?? ""}`
         .toLocaleLowerCase("ro")
         .includes(q) &&
-      (reportTest === "all" || String(item.version_id) === reportTest)
+      (reportTest === "all" || String(item.version_id) === reportTest) &&
+      (!historyTestId || historyTests.some(t => String(t.id) === historyTestId && String(t.version_id) === String(item.version_id)))
     );
   });
   const reportPages = Math.max(1, Math.ceil(reportRows.length / 8));
   const safeReportPage = Math.min(reportPage, reportPages);
   const visibleReports = reportRows.slice((safeReportPage - 1) * 8, safeReportPage * 8);
   const reportPercentages = finishedAttempts
+    .filter(item => (item.percentage ?? item.score_percent) != null)
     .map((item) => Number(item.percentage ?? item.score_percent))
     .filter((n) => Number.isFinite(n) && n >= 0 && n <= 100);
   const reportAverage = reportPercentages.length
     ? Math.round(reportPercentages.reduce((a, b) => a + b, 0) / reportPercentages.length)
     : null;
   const reportGrades = finishedAttempts
+    .filter(item => item.grade != null)
     .map((item) => Number(item.grade))
     .filter((n) => Number.isFinite(n));
   const reportGradeAverage = reportGrades.length
@@ -476,17 +503,9 @@ function TestareProfesionala() {
       r.is_passed === true ||
       String(r.result ?? "").toUpperCase() === "PASSED",
   );
-  const knownPasses =
-    completedResults.length > 0 &&
-    completedResults.every(
-      (r) =>
-        typeof r.passed === "boolean" ||
-        typeof r.is_passed === "boolean" ||
-        ["PASSED", "FAILED"].includes(String(r.result ?? "").toUpperCase()),
-    );
-  const passRate = knownPasses
-    ? Math.round((passedResults.length / completedResults.length) * 100)
-    : null;
+  const evaluatedResults=completedResults.filter(r=>typeof r.passed==="boolean"||typeof r.is_passed==="boolean"||["PASSED","FAILED"].includes(String(r.result??"").toUpperCase()));
+  const knownPasses = evaluatedResults.length > 0;
+  const passRate=evaluatedResults.length?Math.round(passedResults.length/evaluatedResults.length*100):null;
   const filteredTests = managed.filter((item) => {
     const searchable =
       `${item.title ?? item.test_title ?? ""} ${item.description ?? ""}`.toLocaleLowerCase("ro");
@@ -576,6 +595,16 @@ function TestareProfesionala() {
     results,
     setResults,
     managed,
+    archived,
+    archiveView,
+    setArchiveView,
+    openHistory: (item) => {
+      setReportSearch("");
+      setReportTest("all");
+      setReportPage(1);
+      changeTab("reports");
+      setHistoryTestId(String(item.id));
+    },
     setManaged,
     loading,
     setLoading,
@@ -592,7 +621,7 @@ function TestareProfesionala() {
     load,
     openEditor,
     openAssignedTest,
-    openFinishedAttempt,
+    openFinishedAttempt: (item)=>{const id=item?.attempt_id??item?.attempt?.id??item?.id;if(canManage&&id!=null)setManagerAttemptId(String(id));},
     finishedForVersion,
     confirmDelete,
     loadAttempts,
@@ -649,6 +678,7 @@ function TestareProfesionala() {
 
   return (
     <section className="pt-page">
+      {canManage&&managerAttemptId&&<ManagerAttemptDialog attemptId={managerAttemptId} onClose={()=>setManagerAttemptId(null)} onGraded={async()=>{await load();await loadAttempts();}}/>}
       <div className="pt-heading">
         <div className="pt-heading-copy">
           <span className="pt-eyebrow">
@@ -702,12 +732,17 @@ function TestareProfesionala() {
             {error}
           </div>
         )}
-        {tab === "bank" && canManage ? (
-          <QuestionBank />
+        {tab === "development" ? (
+          <DeferredSection><ProfessionalDevelopment canManage={canManage} isAdmin={user?.role === "ADMIN"}/></DeferredSection>
+        ) : tab === "bank" && canManage ? (
+          <DeferredSection><QuestionBank /></DeferredSection>
         ) : tab === "settings" && canManage ? (
-          <SetariTestare ctx={sectionCtx} />
+          <DeferredSection><SetariTestare ctx={sectionCtx} /></DeferredSection>
         ) : tab === "reports" && canManage && !loading && !error ? (
-          <Rezultate ctx={sectionCtx} />
+          <>
+            {historyTestId && <div className="pt-item-actions"><button type="button" className="pt-button pt-button-light" onClick={() => setHistoryTestId(null)}>Afișează toate rezultatele</button></div>}
+            <Rezultate ctx={{...sectionCtx, managed: historyTests}} />
+          </>
         ) : tab === "assignments" && canManage && !loading && !error ? (
           <Atribuiri ctx={sectionCtx} />
         ) : (tab === "attempts" || tab === "reports") && canManage && !loading && !error ? (
@@ -931,7 +966,7 @@ function TestareProfesionala() {
                             }
                             disabled={deleting}
                           >
-                            <Trash2 size={17} /> Șterge testul
+                            <Archive size={17} /> Arhivează testul
                           </button>
                         )}
                         {versionId == null && (
@@ -963,9 +998,7 @@ function TestareProfesionala() {
               </h2>
             </div>
             <p>
-              Nu schimba fila, nu părăsi pagina și nu reîncărca testul. La prima abatere, încercarea
-              se închide automat, iar nota se calculează din răspunsurile salvate. Nu vei putea
-              relua această încercare.
+              {integrityTarget.integrity_policy === "OFF" ? "Poți părăsi pagina și reveni în timpul disponibil." : integrityTarget.integrity_policy === "MONITOR_ONLY" ? "Părăsirea paginii poate fi înregistrată, fără finalizare automată." : integrityTarget.integrity_policy === "WARNING" ? `Sunt permise ${integrityTarget.tab_warning_limit} avertismente. La următorul incident eligibil, testul se finalizează.` : "La primul incident eligibil de părăsire a paginii, încercarea se finalizează automat și nu poate fi reluată."} Cronometrul continuă, iar evenimentele nu dovedesc fraudă.
             </p>
             <div className="pt-modal-actions">
               <button
@@ -999,7 +1032,7 @@ function TestareProfesionala() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="pt-modal-header">
-              <h2 id="pt-delete-title">Ștergere definitivă a testului</h2>
+              <h2 id="pt-delete-title">{deleteTarget.archived_at ? "Restaurarea testului" : "Arhivarea testului"}</h2>
               <button
                 type="button"
                 className="pt-icon-button"
@@ -1011,9 +1044,9 @@ function TestareProfesionala() {
               </button>
             </div>
             <p id="pt-delete-description" className="pt-delete-warning">
-              Vei șterge definitiv testul <strong>{deleteTarget.title}</strong>, toate versiunile,
-              întrebările, atribuirile, încercările și rezultatele utilizatorilor. Operațiunea nu
-              poate fi anulată.
+              <strong>{deleteTarget.title}</strong> — {deleteTarget.archived_at
+                ? "Testul va reveni în lista activă. Atribuirile vechi pot redeveni disponibile dacă regulile și termenele permit."
+                : "Testul nu va mai putea fi atribuit sau început. Toate versiunile, atribuirile și rezultatele vor fi păstrate."}
             </p>
             <div className="pt-modal-actions">
               <button
@@ -1030,7 +1063,7 @@ function TestareProfesionala() {
                 disabled={deleting}
                 onClick={confirmDelete}
               >
-                <Trash2 size={17} /> {deleting ? "Se șterge..." : "Șterge definitiv"}
+                {deleteTarget.archived_at ? <ArchiveRestore size={17} /> : <Archive size={17} />} {deleting ? "Se procesează..." : deleteTarget.archived_at ? "Restaurează" : "Arhivează"}
               </button>
             </div>
           </div>

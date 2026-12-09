@@ -1,3 +1,6 @@
+import {InteractiveEditor,InteractiveReview} from "./InteractiveQuestion";
+import {isInteractive,defaultConfig,typeLabels} from "./interactiveQuestionUtils";
+import { MediaPicker,MediaGallery,MediaImage } from "./TestMedia";
 import React, { useEffect, useState, useRef } from "react";
 import {
   Database,
@@ -128,16 +131,8 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
         Number(question.points) > 1000
       )
         throw new Error("Punctajul trebuie să fie între 0 și 1000 (exclusiv 0).");
-      if (
-        question.answers.some((a) => !a.text.trim()) ||
-        !question.answers.some((a) => a.correct) ||
-        (question.type !== "multiple" && question.answers.filter((a) => a.correct).length !== 1)
-      )
-        throw new Error("Completează variantele și marchează răspunsurile corecte.");
-      const payload = {
-        category: editing.category.trim(),
-        question: { ...question, points: Number(question.points) },
-      };
+      const payload=bankPayload(question,editing.category);
+      if(!validBankPayload(payload))throw new Error("Completează toate câmpurile și configurația răspunsului.");
       if (editing.id) await api.patch(`${endpoint}/${editing.id}`, payload);
       else await api.post(endpoint, payload);
       setEditing(null);
@@ -194,6 +189,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
       toast.success(`${r.added} importate; ${r.skipped ?? 0} duplicate omise.`);
     });
   const exportPage = () => {
+    if(data.items.some(({question:q})=>q.mediaIds?.length||q.answers?.some(a=>a.mediaId)||q.interactiveConfig?.pairs?.some(p=>p.leftMedia||p.rightMedia))&&!window.confirm("Exportul JSON include referințe către imagini, nu fișierele binare. Acestea pot fi reutilizate numai în aceeași bibliotecă. Continui?"))return;
     const url = URL.createObjectURL(
       new Blob(
         [
@@ -238,7 +234,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
   const types = {
     single: "Un singur răspuns",
     multiple: "Răspuns multiplu",
-    truefalse: "Adevărat / Fals",
+    truefalse: "Adevărat / Fals", ordering:"Ordonare", ...Object.fromEntries(Object.entries(typeLabels).map(([k,v])=>[k.toLowerCase(),v])),
   };
   const randomTotal = Object.values(counts).reduce((n, v) => n + (Number(v) || 0), 0);
   const togglePage = () =>
@@ -408,44 +404,23 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                   onChange={(e) => change("text", e.target.value)}
                 />
               </label>
+              <MediaPicker label={editing.question.type==="hotspot"?"Imagine pentru Hotspot":"Imagini pentru enunț"} ids={editing.question.mediaIds||[]} max={editing.question.type==="hotspot"?1:6} forceOpen={editing.question.type==="hotspot"} onChange={ids=>setEditing(x=>({...x,question:{...x.question,mediaIds:ids,...(x.question.type==="hotspot"&&x.question.mediaIds?.[0]!==ids[0]?{interactiveConfig:{...x.question.interactiveConfig,zones:[]}}:{})}}))}/>
               <div className="pt-bank-fields">
                 <label>
                   Tip
                   <select
                     value={editing.question.type}
                     onChange={(e) => {
-                      const type = e.target.value;
-                      setEditing((x) => ({
-                        ...x,
-                        question: {
-                          ...x.question,
-                          type,
-                          answers:
-                            type === "truefalse"
-                              ? [
-                                  { text: "Adevărat", correct: true },
-                                  { text: "Fals", correct: false },
-                                ]
-                              : x.question.type === "truefalse"
-                                ? blank().answers
-                                : x.question.answers.map((a, i, all) => ({
-                                    ...a,
-                                    correct:
-                                      type === "multiple"
-                                        ? a.correct
-                                        : i ===
-                                          Math.max(
-                                            0,
-                                            all.findIndex((v) => v.correct),
-                                          ),
-                                  })),
-                        },
-                      }));
+                      const type=e.target.value;
+                      if(type===editing.question.type)return;
+                      if((isInteractive(type)||isInteractive(editing.question.type)||type==="truefalse")&&!window.confirm("Schimbarea tipului poate înlocui variantele și configurația. Continui?"))return;
+                      setEditing(x=>({...x,question:{...x.question,type,interactiveConfig:isInteractive(type)?defaultConfig(type):null,answers:isInteractive(type)?[]:type==="truefalse"?[{text:"Adevărat",correct:true},{text:"Fals",correct:false}]:isInteractive(x.question.type)||x.question.type==="truefalse"?blank().answers:x.question.answers.map((a,i,all)=>({...a,correct:type==="ordering"?true:type==="multiple"?a.correct:i===Math.max(0,all.findIndex(v=>v.correct))}))}}));
                     }}
                   >
                     <option value="single">Un răspuns</option>
                     <option value="multiple">Multiplu</option>
                     <option value="truefalse">Adevărat / Fals</option>
+                    <option value="ordering">Ordonare</option>{Object.entries(typeLabels).map(([k,v])=><option key={k} value={k.toLowerCase()}>{v}</option>)}
                   </select>
                 </label>
                 <label>
@@ -460,13 +435,14 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                   />
                 </label>
               </div>
+              {isInteractive(editing.question.type)?<InteractiveEditor key={`${editing.id||"new"}-${editing.question.type}`} question={editing.question} onChange={patch=>setEditing(x=>({...x,question:{...x.question,...patch}}))}/>:<>
               <div className="pt-bank-answer-heading">
                 <strong>Variante de răspuns</strong>
                 <small>Marchează răspunsul corect</small>
               </div>
               {editing.question.answers.map((a, i) => (
                 <div className={`pt-bank-answer ${a.correct ? "is-correct" : ""}`} key={i}>
-                  <input
+                  {editing.question.type==="ordering"?<strong>{i+1}.</strong>:<input
                     aria-label={`Corect ${i + 1}`}
                     type={editing.question.type === "multiple" ? "checkbox" : "radio"}
                     name="pt-bank-correct"
@@ -485,7 +461,9 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                         })),
                       )
                     }
-                  />
+                  />}
+                  <div className="bt-answer-content">
+                  <label className="bt-answer-caption">Varianta {i+1}</label>
                   <input
                     aria-label={`Variantă ${i + 1}`}
                     placeholder={`Varianta ${i + 1}`}
@@ -501,6 +479,9 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                       )
                     }
                   />
+                  {editing.question.type !== "truefalse" && <MediaPicker label="Imagine opțională" ids={a.mediaId?[a.mediaId]:[]} onChange={ids=>setEditing(x=>({...x,question:{...x.question,answers:x.question.answers.map((v,j)=>j===i?{...v,mediaId:ids[0]||null,text:v.text||(ids.length?`Varianta ${i+1}`:"")}:v)}}))}/>}
+                  </div>
+                  {editing.question.type==="ordering"&&<span className="bi-toolbar"><button type="button" disabled={i===0} onClick={()=>{const a=[...editing.question.answers];[a[i-1],a[i]]=[a[i],a[i-1]];change("answers",a);}}>↑</button><button type="button" disabled={i===editing.question.answers.length-1} onClick={()=>{const a=[...editing.question.answers];[a[i],a[i+1]]=[a[i+1],a[i]];change("answers",a);}}>↓</button></span>}
                   {editing.question.type !== "truefalse" && editing.question.answers.length > 2 && (
                     <button
                       type="button"
@@ -526,6 +507,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                   <Plus size={16} /> Adaugă variantă
                 </button>
               )}
+              </>}
               <label>
                 Explicație
                 <textarea
@@ -682,7 +664,8 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                       </small>
                     )}
                     {expanded[item.id] && (
-                      <div className="pt-bank-preview">
+                      <div className="pt-bank-preview">{item.question.type!=="hotspot"&&<MediaGallery ids={item.question.mediaIds||[]}/>}
+                        {isInteractive(item.question.type)&&<InteractiveReview question={item.question} reveal/>}
                         {item.question.answers.map((a, i) => (
                           <div key={i} className={a.correct ? "is-correct" : ""}>
                             {a.correct ? (
@@ -690,7 +673,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                             ) : (
                               <span className="pt-bank-letter">{String.fromCharCode(65 + i)}</span>
                             )}
-                            {a.text}
+                            {a.text}<MediaImage id={a.mediaId}/>
                           </div>
                         ))}
                         {item.question.explanation && <p>{item.question.explanation}</p>}

@@ -1111,3 +1111,33 @@
 .lt-menu-wrap > button[aria-expanded="true"] {
   background: #eaf0ff;
 }
+
+/* Arhivare — stiluri izolate în modulul Teste */
+.lt-page .lt-archive-tabs { display:flex; flex-wrap:wrap; gap:8px; margin: 0 0 16px; }
+.lt-page .lt-archive-tabs button { display:flex; align-items:center; justify-content:center; gap:8px; padding:10px 14px; min-height:44px; border:1px solid #d8e2ef; border-radius:10px; background:#fff; color:#344b67; font:inherit; font-weight:600; cursor:pointer; }
+.lt-page .lt-archive-tabs button[aria-pressed="true"] { background:#eaf2ff; border-color:#90b4ea; color:#174d97; }
+.lt-page .lt-archive-tabs button span { font-size:12px; padding:2px 7px; background:#e1e9f4; border-radius:12px; }
+.lt-page .lt-state-archived { color:#475569; background:#e2e8f0; }
+.lt-page .lt-open.lt-archive-action { margin-top:8px; background:#f4f7fb; color:#344b67; border:1px solid #d8e2ef; }
+.lt-page .lt-archive-tabs button:focus-visible, .lt-archive-action:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }
+@media(max-width:480px){ .lt-page .lt-archive-tabs button { flex:1 1 130px; min-width:0; padding:10px 8px; } }
+
+/* BORDER IV — responsive institutional refresh; scoped to this module */
+.lt-page { --biv-line:#d9e2ec; --biv-ink:#172b46; --biv-accent:#2458a6; color:var(--biv-ink); min-width:0; }
+.lt-page .lt-stat,
+.lt-page .lt-test-card,
+.lt-page .lt-content { border-radius:14px; border-color:var(--biv-line); box-shadow:0 2px 10px #162b4510; min-width:0; }
+.lt-page :is(h1,h2,h3) { letter-spacing:-.025em; overflow-wrap:anywhere; }
+.lt-page :is(button,a,input,select,textarea):focus-visible { outline:3px solid #4b83ce; outline-offset:3px; }
+.lt-page :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { min-width:0; max-width:100%; font-size:14px; }
+.lt-page :is(button,select) { font-family:inherit; }
+.lt-page :is(th,td) { overflow-wrap:anywhere; }
+.lt-page .lt-filters { min-width:0; }
+@media(max-width:760px) {
+ .lt-page { padding-inline:clamp(8px,2.5vw,18px); }
+ .lt-page .lt-cards { min-width:0; }
+ .lt-page :is(input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]),select,textarea) { font-size:16px; }
+ .lt-page :is(button,select) { min-height:40px; }
+ .lt-page .lt-filters { flex-wrap:wrap; }
+}
+@media(prefers-reduced-motion:reduce) { .lt-page *,.lt-page *::before,.lt-page *::after { animation-duration:.01ms!important; transition-duration:.01ms!important; scroll-behavior:auto!important; } }

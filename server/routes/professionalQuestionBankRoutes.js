@@ -1,5 +1,6 @@
 const express = require("express");
 const pool = require("../config/database");
+const interactive=require("../controllers/interactiveQuestionEngine");
 const authenticate = require("../middleware/authMiddleware");
 const authorizeRoles = require("../middleware/roleMiddleware");
 const router = express.Router();
@@ -14,18 +15,20 @@ const text = (x, max, optional = false) =>
     : optional && (x == null || x === "")
       ? ""
       : null;
+const validMediaId=x=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
+async function checkMedia(client,q){const ids=[...new Set([...(q.mediaIds||[]),...q.answers.map(a=>a.mediaId).filter(Boolean),...interactive.mediaRefs(q.type.toUpperCase(),q.interactiveConfig)].map(x=>x.toLowerCase()))];if(!ids.length)return true;return (await client.query("SELECT id FROM professional_test_media WHERE id=ANY($1::uuid[])",[ids])).rowCount===ids.length;}
 function validate(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const category = text(raw.category, 100),
     q = raw.question;
   if (!category || !q || typeof q !== "object") return null;
-  const type = q.type,
+  const type = typeof q.type==="string"?q.type.toLowerCase():q.type,
     questionText = text(q.text, 10000),
     points = Number(q.points),
     explanation = text(q.explanation, 10000, true),
     legalReference = text(q.legalReference, 1000, true);
   if (
-    !["single", "multiple", "truefalse"].includes(type) ||
+    (!["single", "multiple", "truefalse", "ordering"].includes(type) && !(typeof type==="string" && interactive.advanced(type.toUpperCase()))) ||
     !questionText ||
     !Number.isFinite(points) ||
     points <= 0 ||
@@ -33,23 +36,29 @@ function validate(raw) {
     explanation === null ||
     legalReference === null ||
     !Array.isArray(q.answers) ||
-    q.answers.length < 2 ||
-    q.answers.length > 12
+    (interactive.advanced(type.toUpperCase()) ? q.answers.length!==0 : q.answers.length < 2 || q.answers.length > 12)
   )
     return null;
-  const answers = q.answers.map((a) => ({ text: text(a?.text, 5000), correct: a?.correct }));
+  const mediaIds=q.mediaIds??[];
+  if(!Array.isArray(mediaIds)||mediaIds.length>6||mediaIds.some(x=>!validMediaId(x)))return null;
+  if(interactive.advanced(type.toUpperCase())){
+    let interactiveConfig;try{interactiveConfig=interactive.normalizeConfig(type.toUpperCase(),q.interactiveConfig,mediaIds);}catch{return null;}
+    return {category,question:{type,text:questionText,points,explanation,legalReference,answers:[],mediaIds,interactiveConfig}};
+  }
+  const answers = q.answers.map((a) => ({ text: text(a?.text, 5000), correct: type==="ordering" || a?.correct, mediaId:a?.mediaId??null }));
+  if(answers.some(a=>a.mediaId!==null&&!validMediaId(a.mediaId))||(type==="truefalse"&&answers.some(a=>a.mediaId)))return null;
   if (answers.some((a) => !a.text || typeof a.correct !== "boolean")) return null;
   const correct = answers.filter((a) => a.correct).length;
   if (
     !correct ||
-    (type !== "multiple" && correct !== 1) ||
+    (!["multiple","ordering"].includes(type) && correct !== 1) ||
     (type === "truefalse" &&
       (answers.length !== 2 || answers[0].text !== "Adevărat" || answers[1].text !== "Fals"))
   )
     return null;
   return {
     category,
-    question: { type, text: questionText, points, explanation, legalReference, answers },
+    question: { type, text: questionText, points, explanation, legalReference, answers, mediaIds },
   };
 }
 const norm = (v) =>
@@ -57,11 +66,14 @@ const norm = (v) =>
     .trim()
     .replace(/\s+/g, " ")
     .toLowerCase();
+const stable = v => Array.isArray(v) ? v.map(stable) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map(k => [k,stable(v[k])])) : v;
 const questionKey = (q) =>
   JSON.stringify([
     q.type,
     norm(q.text),
-    (q.answers || []).map((a) => JSON.stringify([norm(a.text), !!a.correct])).sort(),
+    q.mediaIds || [],
+    q.type==="ordering"?(q.answers||[]).map(a=>JSON.stringify([norm(a.text),true,a.mediaId||null])):(q.answers || []).map((a) => JSON.stringify([norm(a.text), !!a.correct, a.mediaId || null])).sort(),
+    interactive.advanced(String(q.type).toUpperCase())?stable(q.interactiveConfig||null):null,
   ]);
 router.get(
   "/",
@@ -117,6 +129,7 @@ router.post(
         skipped = 0;
       const seen = new Map();
       for (const item of items) {
+        if(!(await checkMedia(client,item.question))){await client.query("ROLLBACK");return bad(res,"Referințe multimedia invalide.");}
         if (req.body?.skipDuplicates === true) {
           if (!seen.has(item.category)) {
             const existing = await client.query(
@@ -153,6 +166,7 @@ router.patch(
   run(async (req, res) => {
     if (!idOk(req.params.id)) return bad(res, "ID invalid.");
     const item = validate(req.body);
+    if(item&&!(await checkMedia(pool,item.question)))return bad(res,"Referințe multimedia invalide.");
     if (!item) return bad(res, "Întrebare invalidă.");
     const r = await pool.query(
       "UPDATE professional_question_bank SET category=$2,question=$3::jsonb,updated_at=now() WHERE id=$1 AND archived_at IS NULL AND ($4::boolean OR created_by=$5) RETURNING id",

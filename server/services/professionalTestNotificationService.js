@@ -330,6 +330,19 @@ async function processResultEmails({ limit = 3 } = {}) {
 // Marchează reminderul în aceeași operație SQL cu notificarea in-app.
 // E-mailurile SMTP sunt best-effort: un eșec SMTP nu reia notificarea in-app.
 async function processTestReminders({ limit = 100 } = {}) {
+  let development;
+  try { development = await require('./professionalDevelopmentScheduler').processDevelopmentNotifications(); }
+  catch(error) { console.error('DEVELOPMENT SCHEDULER ERROR:',error.code||error.name); development = {error:true}; }
+  // Import la apel, pentru a evita dependența circulară la inițializare.
+  let expiredAttempts;
+  try {
+    const { processExpiredTestAttempts } = require("../controllers/professionalTestingController");
+    expiredAttempts = await processExpiredTestAttempts({ limit: 10 });
+  } catch (error) {
+    console.error("EXPIRED TEST SWEEP ERROR:", error.code || error.name);
+    expiredAttempts = { error: true };
+  }
+
   // Reutilizează cronul existent; eșecul cozii nu blochează reminderele.
   let resultEmails;
   try {
@@ -405,7 +418,7 @@ async function processTestReminders({ limit = 100 } = {}) {
       console.error("TEST REMINDER EMAIL ERROR:", error);
     }
   }
-  return { assignments_checked: due.rowCount, email_recipients: delivered, resultEmails };
+  return { assignments_checked: due.rowCount, email_recipients: delivered, resultEmails, expiredAttempts, development };
 }
 
 module.exports = { notifyTestAssignment, processTestReminders, processResultEmails };

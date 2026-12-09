@@ -1,7 +1,12 @@
 import api from "./api";
 export const getAssignedTests = async () => (await api.get("/testare/atribuite")).data;
 export const getMyTestResults = async () => (await api.get("/testare/rezultatele-mele")).data;
-export const getManagedTests = async () => (await api.get("/testare/teste")).data;
+export const getManagedTests = async (archive = "active") =>
+  (
+    await api.get("/testare/teste", {
+      params: { archive },
+    })
+  ).data;
 export const createProfessionalTest = async (payload) =>
   (await api.post("/testare/teste", payload)).data;
 export const getTestQuestions = async (id) =>
@@ -29,10 +34,12 @@ export const editTestQuestion = async (versionId, questionId, payload) =>
   (await api.put(`/testare/versiuni/${versionId}/intrebari/${questionId}`, payload)).data;
 export const deleteTestQuestion = async (versionId, questionId) =>
   (await api.delete(`/testare/versiuni/${versionId}/intrebari/${questionId}`)).data;
-export const startProfessionalTest = async (versionId, assignmentId) =>
+export const startProfessionalTest = async (versionId, assignmentId, integrity = {}) =>
   (
     await api.post(`/testare/versiuni/${encodeURIComponent(versionId)}/incepe`, {
       assignment_id: assignmentId,
+      confirmed_integrity_policy: integrity.policy,
+      confirmed_warning_limit: integrity.warningLimit,
     })
   ).data;
 export const getDashboardStats = async () => (await api.get("/testare/dashboard/stats")).data;
@@ -80,3 +87,8 @@ export const removeTestGroupMember = async (groupId, userId) =>
       `/testare/grupuri/${encodeURIComponent(groupId)}/membri/${encodeURIComponent(userId)}`,
     )
   ).data;
+
+export const archiveProfessionalTest = async (testId) =>
+  (await api.post(`/testare/teste/${encodeURIComponent(testId)}/arhivare`)).data;
+export const restoreProfessionalTest = async (testId) =>
+  (await api.post(`/testare/teste/${encodeURIComponent(testId)}/restaurare`)).data;

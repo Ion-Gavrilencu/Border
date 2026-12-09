@@ -25,6 +25,7 @@ import "./SetariTestare.css";
 import "./SetariTestareV2.css";
 import { toast } from "sonner";
 import Swal from "sweetalert2";
+import api from "../../services/api";
 import { getTestPreferences, saveTestPreferences } from "../../services/professionalTestingService";
 
 const CONFIG_KEYS = [
@@ -185,6 +186,23 @@ function Panel({ title, Icon, children }) {
     </section>
   );
 }
+function GlobalIntegritySettings() {
+  const [config,setConfig] = useState(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  useEffect(() => { let alive=true; api.get("/testare/integritate/setari").then(r=>{if(alive)setConfig(r.data);}).catch(()=>{if(alive)setError("Setările de integritate nu au putut fi încărcate.");});return()=>{alive=false;}; },[]);
+  const save = async () => {setBusy(true);setError("");try {const r=await api.put("/testare/integritate/setari",config);setConfig(r.data);toast.success("Politica generală a fost salvată.");}catch(e){setError(e?.response?.data?.message || "Salvarea a eșuat.");}finally{setBusy(false);}};
+  return <div className="pts-control-row" style={{display:"grid",gap:12}}>
+    <strong>Politica generală de integritate (ADMIN)</strong>
+    <p>Se aplică încercărilor noi ale testelor care moștenesc setările generale. Nu schimbă încercările începute.</p>
+    {error && <p role="alert">{error}</p>}
+    {config && <><select aria-label="Politica generală" disabled={busy} value={config.policy} onChange={e=>setConfig({...config,policy:e.target.value})}>
+      <option value="OFF">Părăsirea permisă</option><option value="MONITOR_ONLY">Doar monitorizare</option><option value="WARNING">Avertizare</option><option value="AUTO_FINISH">Finalizare imediată</option>
+    </select>{config.policy === "WARNING" && <label>Avertismente permise <select disabled={busy} value={config.warning_limit} onChange={e=>setConfig({...config,warning_limit:Number(e.target.value)})}>{[1,2,3,5,10].map(n=><option key={n} value={n}>{n}</option>)}</select></label>}
+    <button type="button" disabled={busy} onClick={save}>{busy?"Se salvează...":"Salvează politica generală"}</button></>}
+  </div>;
+}
+
 export default function SetariTestare({ ctx = {} }) {
   const [categoryName, setCategoryName] = useState("");
   const [templateName, setTemplateName] = useState("");
@@ -759,28 +777,8 @@ export default function SetariTestare({ ctx = {} }) {
                       onChange={(v) => update("idleAutoFinish", v)}
                     />
                     <p>Avertizare cu 60 secunde înainte; lipsa conexiunii nu finalizează testul.</p>
-                    <Switch
-                      label="Monitorizează ascunderea filei"
-                      checked={values.monitorTabs}
-                      onChange={(v) => update("monitorTabs", v)}
-                    />
-                    <Field label="Prag de avertizare">
-                      <select
-                        disabled={!values.monitorTabs}
-                        value={values.tabWarningLimit}
-                        onChange={(e) => update("tabWarningLimit", e.target.value)}
-                      >
-                        {[1, 2, 3, 5, 10].map((n) => (
-                          <option key={n} value={n}>
-                            {n}
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
-                    <p>
-                      Evenimentele sunt înregistrate, fără finalizare automată. Nu constituie dovadă
-                      de fraudă.
-                    </p>
+                    {ctx.user?.role === "ADMIN" && <GlobalIntegritySettings />}
+                    <p>Politica efectivă este stabilită în configurarea testului. Evenimentele de vizibilitate nu dovedesc fraudă.</p>
                   </Panel>
                 )}
               </div>

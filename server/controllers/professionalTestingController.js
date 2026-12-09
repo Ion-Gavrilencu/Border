@@ -1,6 +1,40 @@
 const pool = require("../config/database");
+const development = require("./professionalDevelopmentEngine");
 const { notifyTestAssignment } = require("../services/professionalTestNotificationService");
-const VALID_TYPES = new Set(["SINGLE_CHOICE", "MULTIPLE_CHOICE", "TRUE_FALSE"]);
+const INTEGRITY_POLICIES = new Set(["OFF", "MONITOR_ONLY", "WARNING", "AUTO_FINISH"]);
+const validIntegrity = (p) => p === null || INTEGRITY_POLICIES.has(p);
+async function globalIntegrity(client) {
+  const r = await client.query("SELECT policy,warning_limit FROM professional_test_integrity_settings WHERE id=1");
+  return r.rows[0] || {policy:"OFF",warning_limit:3};
+}
+async function effectiveIntegrity(client, version) {
+  if (version.integrity_policy !== null) return {policy:version.integrity_policy,warning_limit:version.tab_warning_limit};
+  return globalIntegrity(client);
+}
+const attemptPolicy = (a) => a.applied_integrity_policy;
+const EVENT_KINDS = new Set(["PAGE_HIDDEN", "PAGE_LEFT", "PAGE_REOPENED"]);
+// Apelată numai după blocarea rândului încercării în aceeași tranzacție.
+async function recordIntegrityEvent(client, attempt, eventId, kind) {
+  const policy = attemptPolicy(attempt);
+  const inserted = await client.query(
+    `INSERT INTO professional_test_integrity_events(attempt_id,event_id,event_kind,applied_policy)
+     VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
+    [attempt.id,eventId,kind,policy],
+  );
+  const count = (await client.query("SELECT COUNT(*)::int AS count FROM professional_test_integrity_events WHERE attempt_id=$1",[attempt.id])).rows[0].count;
+  const finish = policy === "AUTO_FINISH" || (policy === "WARNING" && count > attempt.applied_warning_limit);
+  if (inserted.rowCount) await client.query(
+    `UPDATE professional_test_integrity_events SET event_number=$3,action_taken=$4 WHERE attempt_id=$1 AND event_id=$2`,
+    [attempt.id,eventId,count,finish ? "FINALIZED" : policy === "WARNING" ? "WARNED" : "RECORDED"],
+  );
+  return {count,finish};
+}
+async function integrityEvents(client,id) {
+  const r=await client.query(`SELECT created_at,event_kind,applied_policy,event_number,action_taken FROM professional_test_integrity_events WHERE attempt_id=$1 ORDER BY created_at DESC,event_id DESC LIMIT 100`,[id]);
+  return r.rows;
+}
+const interactive = require("./interactiveQuestionEngine");
+const VALID_TYPES = new Set(["SINGLE_CHOICE", "MULTIPLE_CHOICE", "TRUE_FALSE", "ORDERING", ...interactive.TYPES]);
 const retryHours = (raw) =>
   (typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "")) &&
   [0, 1, 24, 48].includes(Number(raw))
@@ -20,33 +54,51 @@ const asyncRoute = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next
 const isManager = (req) => ["ADMIN", "EDITOR"].includes(req.user.role);
 const canManage = (req, test) =>
   req.user.role === "ADMIN" || Number(test.created_by) === Number(req.user.id);
+const getIntegritySettings = asyncRoute(async (req,res) => {
+  if (req.user.role !== "ADMIN") return fail(res,403,"Acces interzis.");
+  res.json(await globalIntegrity(pool));
+});
+const saveIntegritySettings = asyncRoute(async (req,res) => {
+  if (req.user.role !== "ADMIN") return fail(res,403,"Acces interzis.");
+  const {policy,warning_limit} = req.body || {};
+  if (!INTEGRITY_POLICIES.has(policy) || ![1,2,3,5,10].includes(warning_limit)) return fail(res,400,"Politică invalidă.");
+  const r = await pool.query(`UPDATE professional_test_integrity_settings SET policy=$1,warning_limit=$2,updated_at=now() WHERE id=1 RETURNING policy,warning_limit`,[policy,warning_limit]);
+  res.json(r.rows[0]);
+});
 async function testAccess(client, id) {
   const r = await client.query("SELECT * FROM professional_tests WHERE id=$1", [id]);
   return r.rows[0];
 }
-async function versionAccess(client, id) {
+async function versionAccess(client, id, lockTest = false) {
   const r = await client.query(
-    `SELECT v.*,t.created_by,t.title,t.archived_at FROM professional_test_versions v JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1`,
+    `SELECT v.*,t.created_by,t.title,t.archived_at FROM professional_test_versions v JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1${lockTest ? " FOR SHARE OF t" : ""}`,
     [id],
   );
   return r.rows[0];
 }
-async function questionList(client, versionId, includeCorrect = false) {
+async function questionList(client, versionId, includeCorrect = false, selectedIds = null) {
   const q = await client.query(
-    "SELECT id,version_id,position,question_type,question_text,points" +
+    "SELECT id,version_id,position,question_type,question_text,points,media_ids,interactive_config" +
       (includeCorrect ? ",explanation,legal_reference" : "") +
-      " FROM professional_test_questions WHERE version_id=$1 ORDER BY position",
-    [versionId],
+      " FROM professional_test_questions WHERE version_id=$1 AND ($2::bigint[] IS NULL OR id=ANY($2::bigint[])) ORDER BY position",
+    [versionId, selectedIds],
   );
   const o = await client.query(
-    "SELECT id,question_id,position,option_text" +
-      (includeCorrect ? ",is_correct" : "") +
+    "SELECT id,question_id,position,option_text,media_id" +
+      (includeCorrect ? ",is_correct,correct_rank" : "") +
       " FROM professional_test_options WHERE question_id=ANY($1::bigint[]) ORDER BY question_id,position",
     [q.rows.map((x) => x.id)],
   );
-  return q.rows.map((x) => ({
+  const optionsByQuestion = new Map();
+  for (const option of o.rows) {
+    const key = String(option.question_id);
+    if (!optionsByQuestion.has(key)) optionsByQuestion.set(key, []);
+    optionsByQuestion.get(key).push(option);
+  }
+  return q.rows.map(({interactive_config, ...x}) => ({
     ...x,
-    options: o.rows.filter((y) => String(y.question_id) === String(x.id)),
+    interactive_config: includeCorrect ? interactive_config : interactive.publicConfig(x.question_type,interactive_config),
+    options: (optionsByQuestion.get(String(x.id)) || []).sort((a,b) => includeCorrect && x.question_type === "ORDERING" ? a.correct_rank-b.correct_rank : a.position-b.position),
   }));
 }
 
@@ -54,14 +106,12 @@ async function questionList(client, versionId, includeCorrect = false) {
 // Folosim un hash criptografic determinist pentru a evita reordonarea la refresh.
 const { createHash } = require("crypto");
 const stableShuffle = (rows, attemptId, namespace) =>
-  [...rows].sort((left, right) => {
-    const digest = (id) =>
-      createHash("sha256").update(`${namespace}:${attemptId}:${id}`).digest("hex");
-    return digest(left.id).localeCompare(digest(right.id));
-  });
+  rows.map(row => ({row, digest:createHash("sha256").update(`${namespace}:${attemptId}:${row.id}`).digest("hex")}))
+    .sort((left,right) => left.digest.localeCompare(right.digest))
+    .map(({row}) => row);
 
 async function attemptQuestionList(client, attempt, includeCorrect = false) {
-  const all = await questionList(client, attempt.version_id, includeCorrect);
+  const all = await questionList(client, attempt.version_id, includeCorrect, attempt.selected_question_ids ?? null);
   if (attempt.selected_question_ids == null) return all;
   const ids = new Set(attempt.selected_question_ids.map(String));
   const selected = all.filter((q) => ids.has(String(q.id)));
@@ -89,8 +139,12 @@ async function orderedAttemptQuestions(client, attempt) {
 }
 
 const createTest = asyncRoute(async (req, res) => {
-  const b = req.body || {};
-
+  let b = req.body || {};
+  if (b.profile_id) {
+    const profile = await pool.query('SELECT settings FROM pt6_profiles WHERE id=$1 AND owner_id=$2',[b.profile_id,req.user.id]);
+    if (!profile.rowCount) return fail(res,404,"Profil indisponibil.");
+    b = {...profile.rows[0].settings,...b};
+  }
   const title = String(b.title ?? "").trim();
   const category = String(b.category ?? "").trim();
   const description = String(b.description ?? "").trim();
@@ -117,7 +171,9 @@ const createTest = asyncRoute(async (req, res) => {
   const notifyResult = b.notify_result ?? false;
   if (![0, 2, 5, 10, 15, 30].includes(idleWarningMinutes) || typeof notifyResult !== "boolean")
     return fail(res, 400, "Reguli suplimentare invalide.");
-  const monitorTabs = b.monitor_tabs ?? false;
+  const integrityPolicy = Object.hasOwn(b,"integrity_policy") ? b.integrity_policy : Object.hasOwn(b,"monitor_tabs") ? (b.monitor_tabs ? "AUTO_FINISH" : "OFF") : null;
+  if ((Object.hasOwn(b,"monitor_tabs") && typeof b.monitor_tabs !== "boolean") || !validIntegrity(integrityPolicy)) return fail(res,400,"Politică de integritate invalidă.");
+  const monitorTabs = integrityPolicy !== null && integrityPolicy !== "OFF";
   const tabWarningLimit = b.tab_warning_limit ?? 3;
   if (typeof monitorTabs !== "boolean" || ![1, 2, 3, 5, 10].includes(tabWarningLimit))
     return fail(res, 400, "Reguli de integritate invalide.");
@@ -221,11 +277,11 @@ const createTest = asyncRoute(async (req, res) => {
         rounding_mode,
         allow_retake,
         show_grade,
-        show_explanations, retry_interval_hours, question_limit, navigation_mode, scoring_mode, monitor_tabs, tab_warning_limit, idle_warning_minutes, notify_result, idle_auto_finish
+        show_explanations, retry_interval_hours, question_limit, navigation_mode, scoring_mode, monitor_tabs, tab_warning_limit, idle_warning_minutes, notify_result, idle_auto_finish, integrity_policy
       )
       VALUES (
         $1, 1, $2, $3, $4, $5, $6, $7,
-        $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24
+        $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25
       )
       RETURNING *`,
       [
@@ -253,9 +309,33 @@ const createTest = asyncRoute(async (req, res) => {
         idleWarningMinutes,
         notifyResult,
         idleAutoFinish,
+        integrityPolicy,
       ],
     );
 
+    if (b.generation) {
+      const g=b.generation;
+      const bank=await client.query(`SELECT id::text,category,difficulty,question FROM professional_question_bank WHERE archived_at IS NULL AND ($1 OR created_by=$2) AND ($3 OR training_exposed_at IS NULL) ORDER BY id LIMIT 5001`,[req.user.role==='ADMIN',req.user.id,g.include_training===true]);
+      if(bank.rowCount>5000)throw development.error('Banca depășește limita de generare de 5000 întrebări.');
+      const plan=development.rulePlan(bank.rows,g.rules,g.mode,g.excluded||[]);
+      const vid=versionResult.rows[0].id;let pos=0;
+      if(plan.reduce((sum,r)=>sum+r.rows.length,0)>2000)throw development.error('Maximum 2000 întrebări în banca unei versiuni.');
+      for(let i=0;i<plan.length;i++){
+        const rule=plan[i];
+        if(g.mode==='dynamic')await client.query('INSERT INTO pt6_rules(version_id,rule_no,quota,points,filters) VALUES($1,$2,$3,$4,$5)',[vid,i+1,rule.count,rule.points,rule.filters]);
+        for(const row of rule.rows){
+          const q=row.question,type=development.TYPES[q.type],media_ids=q.mediaIds||[];
+          const config=interactive.advanced(type)?interactive.normalizeConfig(type,q.interactiveConfig,media_ids):null;
+          const options=(q.answers||[]).map(o=>({text:o.text,correct:o.correct===true,media_id:o.mediaId||null}));
+          if(!(await validateQuestionMedia(client,{question_type:type,media_ids},[...options,...interactive.mediaRefs(type,config).map(media_id=>({media_id}))])))throw development.error('Imagine indisponibilă în bancă.');
+          const r=await client.query(`INSERT INTO professional_test_questions(version_id,position,question_type,question_text,explanation,legal_reference,points,media_ids,interactive_config) VALUES($1,$2,$3,$4,$5,$6,$7,$8::uuid[],$9::jsonb) RETURNING id`,[vid,++pos,type,q.text,q.explanation||null,q.legalReference||null,rule.points,media_ids,config?JSON.stringify(config):null]);
+          await insertQuestionOptions(client,r.rows[0].id,type,options);
+          if(g.mode==='dynamic')await client.query('INSERT INTO pt6_rule_questions VALUES($1,$2,$3)',[vid,i+1,r.rows[0].id]);
+        }
+      }
+      await client.query('UPDATE professional_test_versions SET question_limit=0 WHERE id=$1',[vid]);
+      versionResult.rows[0].question_limit=0;
+    }
     await client.query("COMMIT");
 
     return res.status(201).json({
@@ -265,6 +345,7 @@ const createTest = asyncRoute(async (req, res) => {
     });
   } catch (error) {
     await client.query("ROLLBACK");
+    if(error.status===400)return fail(res,400,error.message);
     throw error;
   } finally {
     client.release();
@@ -272,6 +353,12 @@ const createTest = asyncRoute(async (req, res) => {
 });
 
 const listTests = asyncRoute(async (req, res) => {
+  const archiveFilter = req.query.archive || "active";
+
+  if (!["active", "archived", "all"].includes(archiveFilter)) {
+    return fail(res, 400, "Filtru de arhivare invalid.");
+  }
+
   const result = await pool.query(
     `SELECT
        t.id,
@@ -280,7 +367,10 @@ const listTests = asyncRoute(async (req, res) => {
        t.description,
        t.created_by,
        t.created_at,
+       t.archived_at,
+       (t.archived_at IS NOT NULL) AS is_archived,
        v.id AS version_id,
+       ARRAY(SELECT pv.id FROM professional_test_versions pv WHERE pv.test_id=t.id ORDER BY pv.version_number DESC) AS history_version_ids,
        v.version_number,
        v.updated_at,
        v.status,
@@ -290,7 +380,8 @@ const listTests = asyncRoute(async (req, res) => {
        v.max_grade,
        v.available_from,
        v.available_until,
-       COALESCE(q.question_count, 0) AS question_count,
+       COALESCE((SELECT SUM(r.quota)::int FROM pt6_rules r WHERE r.version_id=v.id),q.question_count,0) AS question_count,
+       COALESCE(q.question_count,0) AS pool_question_count,
        COALESCE(a.attempt_count, 0) AS attempt_count,
        COALESCE(ass.assignment_count, 0) AS assignment_count,
        COALESCE(ass.recipient_count, 0) AS recipient_count,
@@ -339,14 +430,18 @@ const listTests = asyncRoute(async (req, res) => {
                 )
             )) AS recipient_count
      ) ass ON TRUE
-     WHERE t.archived_at IS NULL
-       AND (
-         $1 = 'ADMIN'
-         OR t.created_by = $2
-       )
+    WHERE (
+    $3 = 'all'
+    OR ($3 = 'active' AND t.archived_at IS NULL)
+    OR ($3 = 'archived' AND t.archived_at IS NOT NULL)
+  )
+  AND (
+    $1 = 'ADMIN'
+    OR t.created_by = $2
+  )
      ORDER BY t.created_at DESC
      LIMIT 200`,
-    [req.user.role, req.user.id],
+    [req.user.role, req.user.id, archiveFilter],
   );
 
   return res.json({
@@ -379,18 +474,43 @@ const getVersion = asyncRoute(async (req, res) => {
 
   const version = result.rows[0];
 
-  if (!version || version.archived_at) {
-    return fail(res, 404, "Versiunea nu există.");
+  if (!version) {
+  return fail(res, 404, "Versiunea nu există.");
+
   }
 
   if (!canManage(req, version)) {
     return fail(res, 403, "Acces interzis.");
   }
 
+  const rules = await pool.query('SELECT rule_no,quota,points,filters FROM pt6_rules WHERE version_id=$1 ORDER BY rule_no',[id]);
+  version.generation_rules=rules.rows;
   return res.json({ version });
 });
 
 // Actualizare atomică a întrebării și a tuturor variantelor sale, doar în DRAFT.
+const validMediaId = x => typeof x === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
+async function validateQuestionMedia(client,b,options) {
+  const ids=b.media_ids ?? [];
+  if(!Array.isArray(ids)||ids.length>6||ids.some(x=>!validMediaId(x))||options.some(x=>x.media_id!=null&&!validMediaId(x.media_id))) return false;
+  if(b.question_type==='TRUE_FALSE' && options.some(x=>x.media_id)) return false;
+  const refs=[...new Set([...ids,...options.map(x=>x.media_id).filter(Boolean)].map(x=>x.toLowerCase()))];
+  if(!refs.length)return true;
+  const r=await client.query('SELECT id FROM professional_test_media WHERE id=ANY($1::uuid[])',[refs]);
+  return r.rowCount===refs.length;
+}
+// The correct sequence is private; neither IDs nor public positions encode it.
+async function insertQuestionOptions(client, questionId, type, options) {
+  const rows = options.map((o,i)=>({...o, rank:type === "ORDERING" ? i+1 : null}));
+  if (type === "ORDERING") {
+    const { randomInt } = require("node:crypto");
+    for(let i=rows.length-1;i>0;i--){const j=randomInt(i+1);[rows[i],rows[j]]=[rows[j],rows[i]];}
+  }
+  for(let i=0;i<rows.length;i++) {
+    const o=rows[i];
+    await client.query("INSERT INTO professional_test_options(question_id,position,option_text,is_correct,media_id,correct_rank) VALUES($1,$2,$3,$4,$5,$6)", [questionId,i+1,o.text,type === "ORDERING" || o.correct,o.media_id,o.rank]);
+  }
+}
 const editQuestion = asyncRoute(async (req, res) => {
   const versionId = integer(req.params.versionId);
   const questionId = integer(req.params.questionId);
@@ -401,20 +521,19 @@ const editQuestion = asyncRoute(async (req, res) => {
     !VALID_TYPES.has(b.question_type) ||
     !String(b.question_text || "").trim() ||
     !Array.isArray(b.options) ||
-    b.options.length < 2 ||
-    b.options.length > 12
+    (interactive.advanced(b.question_type) ? b.options.length !== 0 : b.options.length < 2 || b.options.length > 12)
   )
     return fail(res, 400, "Întrebare invalidă.");
   const options = b.options.map((x) => ({
     text: String(x?.option_text || "").trim(),
     correct: x?.is_correct === true,
+    media_id: x?.media_id ?? null,
   }));
   const correct = options.filter((x) => x.correct).length;
   const points = Number(b.points ?? 1);
   if (
     options.some((x) => !x.text) ||
-    correct < 1 ||
-    (b.question_type !== "MULTIPLE_CHOICE" && correct !== 1) ||
+    (!interactive.advanced(b.question_type) && b.question_type !== "ORDERING" && (correct < 1 || (b.question_type !== "MULTIPLE_CHOICE" && correct !== 1))) ||
     (b.question_type === "TRUE_FALSE" && options.length !== 2) ||
     !Number.isFinite(points) ||
     points <= 0 ||
@@ -426,7 +545,7 @@ const editQuestion = asyncRoute(async (req, res) => {
     await c.query("BEGIN");
     const vr = await c.query(
       `SELECT v.status,t.created_by,t.archived_at FROM professional_test_versions v
-       JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1 FOR UPDATE OF v`,
+       JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1 FOR UPDATE OF v FOR SHARE OF t`,
       [versionId],
     );
     const v = vr.rows[0];
@@ -442,9 +561,16 @@ const editQuestion = asyncRoute(async (req, res) => {
       await c.query("ROLLBACK");
       return fail(res, 409, "Versiunea publicată nu poate fi modificată.");
     }
+    let interactiveConfig = null;
+    if (interactive.advanced(b.question_type)) {
+      try { interactiveConfig = interactive.normalizeConfig(b.question_type,b.interactive_config,b.media_ids ?? []); }
+      catch (error) { await c.query("ROLLBACK"); return fail(res,400,error.message); }
+    }
+    const linkedMedia = interactive.mediaRefs(b.question_type,interactiveConfig).map(media_id=>({media_id}));
+    if (!(await validateQuestionMedia(c,b,[...options,...linkedMedia]))) { await c.query("ROLLBACK"); return fail(res,400,"Referințe multimedia invalide."); }
     const updated = await c.query(
       `UPDATE professional_test_questions SET question_type=$3,question_text=$4,
-       explanation=$5,legal_reference=$6,points=$7
+       explanation=$5,legal_reference=$6,points=$7,media_ids=$8::uuid[],interactive_config=$9::jsonb
        WHERE id=$1 AND version_id=$2 RETURNING *`,
       [
         questionId,
@@ -454,6 +580,8 @@ const editQuestion = asyncRoute(async (req, res) => {
         b.explanation || null,
         b.legal_reference || null,
         points,
+        b.media_ids ?? [],
+        interactiveConfig === null ? null : JSON.stringify(interactiveConfig),
       ],
     );
     if (!updated.rowCount) {
@@ -462,12 +590,7 @@ const editQuestion = asyncRoute(async (req, res) => {
     }
     // Întrebările publicate nu se modifică; variantele din ciornă pot fi recreate.
     await c.query("DELETE FROM professional_test_options WHERE question_id=$1", [questionId]);
-    for (let i = 0; i < options.length; i++) {
-      await c.query(
-        "INSERT INTO professional_test_options(question_id,position,option_text,is_correct) VALUES($1,$2,$3,$4)",
-        [questionId, i + 1, options[i].text, options[i].correct],
-      );
-    }
+    await insertQuestionOptions(c,questionId,b.question_type,options);
     await c.query("COMMIT");
     res.json({ question: updated.rows[0] });
   } catch (e) {
@@ -487,7 +610,7 @@ const deleteQuestion = asyncRoute(async (req, res) => {
     await c.query("BEGIN");
     const vr = await c.query(
       `SELECT v.status,t.created_by,t.archived_at FROM professional_test_versions v
-       JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1 FOR UPDATE OF v`,
+       JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1 FOR UPDATE OF v FOR SHARE OF t`,
       [versionId],
     );
     const v = vr.rows[0];
@@ -541,7 +664,7 @@ const updateDraft = asyncRoute(async (req, res) => {
        FROM professional_test_versions v
        JOIN professional_tests t ON t.id = v.test_id
        WHERE v.id = $1
-       FOR UPDATE OF v`,
+       FOR UPDATE OF v FOR SHARE OF t`,
       [id],
     );
 
@@ -585,7 +708,9 @@ const updateDraft = asyncRoute(async (req, res) => {
       await client.query("ROLLBACK");
       return fail(res, 400, "Reguli suplimentare invalide.");
     }
-    const monitorTabs = b.monitor_tabs ?? v.monitor_tabs;
+    const integrityPolicy = Object.hasOwn(b,"integrity_policy") ? b.integrity_policy : Object.hasOwn(b,"monitor_tabs") ? (b.monitor_tabs ? "AUTO_FINISH" : "OFF") : v.integrity_policy;
+    if ((Object.hasOwn(b,"monitor_tabs") && typeof b.monitor_tabs !== "boolean") || !validIntegrity(integrityPolicy)) { await client.query("ROLLBACK"); return fail(res,400,"Politică de integritate invalidă."); }
+    const monitorTabs = integrityPolicy !== null && integrityPolicy !== "OFF";
     const tabWarningLimit = b.tab_warning_limit ?? v.tab_warning_limit;
     if (typeof monitorTabs !== "boolean" || ![1, 2, 3, 5, 10].includes(tabWarningLimit)) {
       await client.query("ROLLBACK");
@@ -691,7 +816,7 @@ const updateDraft = asyncRoute(async (req, res) => {
            question_limit = $17,
            navigation_mode = $18,
            scoring_mode = $19,
-           monitor_tabs = $20, tab_warning_limit = $21, idle_warning_minutes = $22, notify_result = $23, idle_auto_finish = $24,
+           monitor_tabs = $20, tab_warning_limit = $21, idle_warning_minutes = $22, notify_result = $23, idle_auto_finish = $24, integrity_policy = $25,
            updated_at = NOW()
        WHERE id = $1 AND status = 'DRAFT'
        RETURNING *`,
@@ -720,6 +845,7 @@ const updateDraft = asyncRoute(async (req, res) => {
         idleWarningMinutes,
         notifyResult,
         idleAutoFinish,
+        integrityPolicy,
       ],
     );
 
@@ -798,19 +924,18 @@ const saveQuestion = asyncRoute(async (req, res) => {
     !VALID_TYPES.has(b.question_type) ||
     !String(b.question_text || "").trim() ||
     !Array.isArray(b.options) ||
-    b.options.length < 2 ||
-    b.options.length > 12
+    (interactive.advanced(b.question_type) ? b.options.length !== 0 : b.options.length < 2 || b.options.length > 12)
   )
     return fail(res, 400, "Întrebare invalidă.");
   const options = b.options.map((x) => ({
     text: String(x.option_text || "").trim(),
     correct: x.is_correct === true,
+    media_id: x.media_id ?? null,
   }));
   const count = options.filter((x) => x.correct).length;
   if (
     options.some((x) => !x.text) ||
-    count < 1 ||
-    (b.question_type !== "MULTIPLE_CHOICE" && count !== 1) ||
+    (!interactive.advanced(b.question_type) && b.question_type !== "ORDERING" && (count < 1 || (b.question_type !== "MULTIPLE_CHOICE" && count !== 1))) ||
     (b.question_type === "TRUE_FALSE" && options.length !== 2)
   )
     return fail(res, 400, "Variantele sau răspunsurile corecte sunt invalide.");
@@ -821,10 +946,10 @@ const saveQuestion = asyncRoute(async (req, res) => {
   try {
     await client.query("BEGIN");
     const v = await client.query(
-      `SELECT v.*,t.created_by FROM professional_test_versions v JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1 FOR UPDATE OF v`,
+      `SELECT v.*,t.created_by,t.archived_at FROM professional_test_versions v JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1 FOR UPDATE OF v FOR SHARE OF t`,
       [versionId],
     );
-    if (!v.rowCount) {
+    if (!v.rowCount || v.rows[0].archived_at) {
       await client.query("ROLLBACK");
       return fail(res, 404, "Versiunea nu există.");
     }
@@ -836,12 +961,19 @@ const saveQuestion = asyncRoute(async (req, res) => {
       await client.query("ROLLBACK");
       return fail(res, 409, "Versiune blocată.");
     }
+    let interactiveConfig = null;
+    if (interactive.advanced(b.question_type)) {
+      try { interactiveConfig = interactive.normalizeConfig(b.question_type,b.interactive_config,b.media_ids ?? []); }
+      catch (error) { await client.query("ROLLBACK"); return fail(res,400,error.message); }
+    }
+    const linkedMedia = interactive.mediaRefs(b.question_type,interactiveConfig).map(media_id=>({media_id}));
+    if (!(await validateQuestionMedia(client,b,[...options,...linkedMedia]))) { await client.query("ROLLBACK"); return fail(res,400,"Referințe multimedia invalide."); }
     const pos = await client.query(
       "SELECT COALESCE(MAX(position),0)+1 AS n FROM professional_test_questions WHERE version_id=$1",
       [versionId],
     );
     const q = await client.query(
-      `INSERT INTO professional_test_questions(version_id,position,question_type,question_text,explanation,legal_reference,points) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      `INSERT INTO professional_test_questions(version_id,position,question_type,question_text,explanation,legal_reference,points,media_ids,interactive_config) VALUES($1,$2,$3,$4,$5,$6,$7,$8::uuid[],$9::jsonb) RETURNING *`,
       [
         versionId,
         pos.rows[0].n,
@@ -850,13 +982,11 @@ const saveQuestion = asyncRoute(async (req, res) => {
         b.explanation || null,
         b.legal_reference || null,
         points,
+        b.media_ids ?? [],
+        interactiveConfig === null ? null : JSON.stringify(interactiveConfig),
       ],
     );
-    for (let i = 0; i < options.length; i++)
-      await client.query(
-        "INSERT INTO professional_test_options(question_id,position,option_text,is_correct) VALUES($1,$2,$3,$4)",
-        [q.rows[0].id, i + 1, options[i].text, options[i].correct],
-      );
+    await insertQuestionOptions(client,q.rows[0].id,b.question_type,options);
     await client.query("COMMIT");
     res.status(201).json({ question: q.rows[0] });
   } catch (e) {
@@ -885,7 +1015,7 @@ const duplicateQuestion = asyncRoute(async (req, res) => {
        FROM professional_test_versions v
        JOIN professional_tests t ON t.id = v.test_id
        WHERE v.id = $1
-       FOR UPDATE OF v`,
+       FOR UPDATE OF v FOR SHARE OF t`,
       [versionId],
     );
 
@@ -937,9 +1067,9 @@ const duplicateQuestion = asyncRoute(async (req, res) => {
         question_text,
         explanation,
         legal_reference,
-        points
+        points, media_ids, interactive_config
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9::jsonb)
       RETURNING *`,
       [
         versionId,
@@ -949,6 +1079,8 @@ const duplicateQuestion = asyncRoute(async (req, res) => {
         original.explanation,
         original.legal_reference,
         original.points,
+        original.media_ids ?? [],
+        original.interactive_config == null ? null : JSON.stringify(original.interactive_config),
       ],
     );
 
@@ -959,13 +1091,13 @@ const duplicateQuestion = asyncRoute(async (req, res) => {
         question_id,
         position,
         option_text,
-        is_correct
+        is_correct, media_id, correct_rank
       )
       SELECT
         $1,
         position,
         option_text,
-        is_correct
+        is_correct, media_id, correct_rank
       FROM professional_test_options
       WHERE question_id = $2
       ORDER BY position`,
@@ -976,7 +1108,7 @@ const duplicateQuestion = asyncRoute(async (req, res) => {
       `SELECT *
        FROM professional_test_options
        WHERE question_id = $1
-       ORDER BY position`,
+       ORDER BY correct_rank NULLS LAST, position`,
       [duplicated.id],
     );
 
@@ -1012,11 +1144,11 @@ const publish = asyncRoute(async (req, res) => {
   try {
     await c.query("BEGIN");
     const r = await c.query(
-      `SELECT v.*,t.created_by FROM professional_test_versions v JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1 FOR UPDATE OF v`,
+      `SELECT v.*,t.created_by,t.archived_at FROM professional_test_versions v JOIN professional_tests t ON t.id=v.test_id WHERE v.id=$1 FOR UPDATE OF v FOR SHARE OF t`,
       [id],
     );
     const v = r.rows[0];
-    if (!v) {
+    if (!v || v.archived_at) {
       await c.query("ROLLBACK");
       return fail(res, 404, "Versiunea nu există.");
     }
@@ -1029,7 +1161,7 @@ const publish = asyncRoute(async (req, res) => {
       return fail(res, 409, "Versiunea nu este ciornă.");
     }
     const invalid = await c.query(
-      `SELECT q.id FROM professional_test_questions q LEFT JOIN professional_test_options o ON o.question_id=q.id WHERE q.version_id=$1 GROUP BY q.id,q.question_type HAVING COUNT(o.id)<2 OR SUM(CASE WHEN o.is_correct THEN 1 ELSE 0 END)<1 OR (q.question_type IN ('SINGLE_CHOICE','TRUE_FALSE') AND SUM(CASE WHEN o.is_correct THEN 1 ELSE 0 END)<>1) OR (q.question_type='TRUE_FALSE' AND COUNT(o.id)<>2)`,
+      `SELECT q.id FROM professional_test_questions q LEFT JOIN professional_test_options o ON o.question_id=q.id WHERE q.version_id=$1 AND q.question_type IN ('SINGLE_CHOICE','MULTIPLE_CHOICE','TRUE_FALSE','ORDERING') GROUP BY q.id,q.question_type HAVING COUNT(o.id)<2 OR SUM(CASE WHEN o.is_correct THEN 1 ELSE 0 END)<1 OR (q.question_type IN ('SINGLE_CHOICE','TRUE_FALSE') AND SUM(CASE WHEN o.is_correct THEN 1 ELSE 0 END)<>1) OR (q.question_type='TRUE_FALSE' AND COUNT(o.id)<>2) OR (q.question_type='ORDERING' AND (COUNT(o.correct_rank)<>COUNT(o.id) OR COUNT(DISTINCT o.correct_rank)<>COUNT(o.id) OR MIN(o.correct_rank)<>1 OR MAX(o.correct_rank)<>COUNT(o.id)))`,
       [id],
     );
     const cnt = await c.query(
@@ -1039,6 +1171,16 @@ const publish = asyncRoute(async (req, res) => {
     if (Number(v.question_limit) > cnt.rows[0].n) {
       await c.query("ROLLBACK");
       return fail(res, 400, "Numărul de întrebări selectate depășește banca disponibilă.");
+    }
+    const ruleCheck=await c.query(`SELECT r.rule_no FROM pt6_rules r LEFT JOIN pt6_rule_questions m ON m.version_id=r.version_id AND m.rule_no=r.rule_no LEFT JOIN professional_test_questions q ON q.id=m.question_id AND q.version_id=r.version_id WHERE r.version_id=$1 GROUP BY r.rule_no,r.quota,r.points HAVING count(q.id)<r.quota OR bool_or(q.points<>r.points)`,[id]);
+    const hasRules=await c.query('SELECT 1 FROM pt6_rules WHERE version_id=$1 LIMIT 1',[id]);
+    if(ruleCheck.rowCount || (hasRules.rowCount && (Number(v.question_limit)!==0 || (await c.query('SELECT count(*)::int AS n FROM pt6_rule_questions WHERE version_id=$1',[id])).rows[0].n!==cnt.rows[0].n))){await c.query('ROLLBACK');return fail(res,400,'Regulile dinamice nu mai corespund întrebărilor sau punctajului.');}
+    const structured = await c.query("SELECT question_type,interactive_config,media_ids FROM professional_test_questions WHERE version_id=$1 AND question_type=ANY($2::text[])",[id,interactive.TYPES]);
+    for(const q of structured.rows) {
+      try {
+        const config=interactive.normalizeConfig(q.question_type,q.interactive_config,q.media_ids || []);
+        if(!(await validateQuestionMedia(c,q,interactive.mediaRefs(q.question_type,config).map(media_id=>({media_id}))))) throw new Error("Imagine indisponibilă.");
+      } catch(error) { await c.query("ROLLBACK"); return fail(res,400,error.message); }
     }
     if (invalid.rowCount || !cnt.rows[0].n) {
       await c.query("ROLLBACK");
@@ -1064,7 +1206,7 @@ const newVersion = asyncRoute(async (req, res) => {
   try {
     await c.query("BEGIN");
     const t = await c.query("SELECT * FROM professional_tests WHERE id=$1 FOR UPDATE", [testId]);
-    if (!t.rowCount) {
+    if (!t.rowCount || t.rows[0].archived_at) {
       await c.query("ROLLBACK");
       return fail(res, 404, "Test inexistent.");
     }
@@ -1085,8 +1227,8 @@ const newVersion = asyncRoute(async (req, res) => {
       `INSERT INTO professional_test_versions(
          test_id,version_number,duration_minutes,max_attempts,passing_percentage,
          reveal_answers,shuffle_questions,shuffle_options,available_from,available_until,
-         max_grade,grading_mode,rounding_mode,allow_retake,show_grade,show_explanations,retry_interval_hours,question_limit,navigation_mode,scoring_mode,monitor_tabs,tab_warning_limit,idle_warning_minutes,notify_result,idle_auto_finish
-       ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25) RETURNING *`,
+         max_grade,grading_mode,rounding_mode,allow_retake,show_grade,show_explanations,retry_interval_hours,question_limit,navigation_mode,scoring_mode,monitor_tabs,tab_warning_limit,idle_warning_minutes,notify_result,idle_auto_finish,integrity_policy
+       ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26) RETURNING *`,
       [
         testId,
         v.version_number + 1,
@@ -1113,12 +1255,14 @@ const newVersion = asyncRoute(async (req, res) => {
         v.idle_warning_minutes,
         v.notify_result,
         v.idle_auto_finish,
+        v.integrity_policy,
       ],
     );
     const qs = await questionList(c, v.id, true);
+    await c.query('INSERT INTO pt6_rules(version_id,rule_no,quota,points,filters) SELECT $2,rule_no,quota,points,filters FROM pt6_rules WHERE version_id=$1',[v.id,n.rows[0].id]);
     for (const q of qs) {
       const x = await c.query(
-        `INSERT INTO professional_test_questions(version_id,position,question_type,question_text,explanation,legal_reference,points) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+        `INSERT INTO professional_test_questions(version_id,position,question_type,question_text,explanation,legal_reference,points,media_ids,interactive_config) VALUES($1,$2,$3,$4,$5,$6,$7,$8::uuid[],$9::jsonb) RETURNING id`,
         [
           n.rows[0].id,
           q.position,
@@ -1127,12 +1271,15 @@ const newVersion = asyncRoute(async (req, res) => {
           q.explanation,
           q.legal_reference,
           q.points,
+          q.media_ids ?? [],
+          q.interactive_config == null ? null : JSON.stringify(q.interactive_config),
         ],
       );
-      for (const o of q.options)
+      await c.query('INSERT INTO pt6_rule_questions(version_id,rule_no,question_id) SELECT $2,rule_no,$3 FROM pt6_rule_questions WHERE version_id=$1 AND question_id=$4',[v.id,n.rows[0].id,x.rows[0].id,q.id]);
+      for (const o of [...q.options].sort((a,b)=>a.position-b.position))
         await c.query(
-          "INSERT INTO professional_test_options(question_id,position,option_text,is_correct) VALUES($1,$2,$3,$4)",
-          [x.rows[0].id, o.position, o.option_text, o.is_correct],
+          "INSERT INTO professional_test_options(question_id,position,option_text,is_correct,media_id,correct_rank) VALUES($1,$2,$3,$4,$5,$6)",
+          [x.rows[0].id, o.position, o.option_text, o.is_correct, o.media_id, o.correct_rank],
         );
     }
     await c.query("COMMIT");
@@ -1167,6 +1314,13 @@ const assign = asyncRoute(async (req, res) => {
   if (!canManage(req, v)) return fail(res, 403, "Acces interzis.");
   if (v.status !== "PUBLISHED")
     return fail(res, 409, "Doar versiunile publicate pot fi atribuite.");
+  const requestKey = req.body.request_key ?? null;
+  const allowRepeat = req.body.allow_repeat === true;
+  if (requestKey !== null && (typeof requestKey !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestKey)))
+    return fail(res, 400, "Identificator de cerere invalid.");
+  if (allowRepeat && !requestKey)
+    return fail(res, 400, "Reatribuirea necesită un identificator unic al cererii.");
   const options = {
     notify_on_assignment: req.body.notify_on_assignment !== false,
     send_reminder: req.body.send_reminder === true,
@@ -1214,12 +1368,59 @@ const assign = asyncRoute(async (req, res) => {
     if (!g.rowCount) return fail(res, 400, "Grup inexistent.");
     if (!g.rows[0].has_active_members) return fail(res, 400, "Grupul nu are membri activi.");
   }
+  const client = await pool.connect();
+  let r;
   try {
-    const r = await pool.query(
+    await client.query("BEGIN");
+    const current = await versionAccess(client, id, true);
+    if (!current || current.archived_at || current.status !== "PUBLISHED" || !canManage(req, current)) {
+      await client.query("ROLLBACK");
+      return fail(res, 409, "Testul nu mai este disponibil pentru atribuire.");
+    }
+    // Serialize assignment creation per version, including concurrent administrators.
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      [`professional-assignment:${id}`]);
+    const fingerprint = JSON.stringify([id, type, target, group, req.user.id,
+      from.toISOString(), until.toISOString(), options, allowRepeat]);
+    if (requestKey) {
+      const previous = await client.query(
+        `SELECT * FROM professional_test_assignments WHERE request_key=$1::uuid`,
+        [requestKey],
+      );
+      if (previous.rowCount) {
+        if (previous.rows[0].request_fingerprint !== fingerprint) {
+          await client.query("ROLLBACK");
+          return fail(res, 409, "Identificatorul cererii a fost deja utilizat pentru alte date.");
+        }
+        await client.query("COMMIT");
+        const { request_fingerprint, request_key, ...assignment } = previous.rows[0];
+        return res.status(200).json({ assignment, replayed: true });
+      }
+    }
+    // Require explicit confirmation for overlapping, non-revoked assignments
+    // to the same target (USER/GROUP/ALL). Historical rows are never altered.
+    if (!allowRepeat) {
+      const existing = await client.query(
+        `SELECT id FROM professional_test_assignments
+         WHERE version_id=$1 AND target_type=$2
+           AND user_id IS NOT DISTINCT FROM $3::integer
+           AND group_id IS NOT DISTINCT FROM $4::bigint
+           AND revoked_at IS NULL
+           AND (NOT block_after_expiry OR deadline_at IS NULL OR deadline_at > $5::timestamptz)
+           AND (NOT $7::boolean OR available_from IS NULL OR available_from < $6::timestamptz)
+         LIMIT 1`,
+        [id, type, target, group, from.toISOString(), until.toISOString(), options.block_after_expiry],
+      );
+      if (existing.rowCount) {
+        await client.query("ROLLBACK");
+        return fail(res, 409, "Există deja o atribuire suprapusă pentru acest destinatar. Confirmă explicit o atribuire nouă.");
+      }
+    }
+    r = await client.query(
       `INSERT INTO professional_test_assignments(
         version_id,target_type,user_id,group_id,assigned_by,available_from,deadline_at,
-        notify_on_assignment,send_reminder,reminder_hours,block_after_expiry,allow_retake,show_in_assigned_tests
-      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+        notify_on_assignment,send_reminder,reminder_hours,block_after_expiry,allow_retake,show_in_assigned_tests,request_key,request_fingerprint
+      ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
       [
         id,
         type,
@@ -1234,8 +1435,19 @@ const assign = asyncRoute(async (req, res) => {
         options.block_after_expiry,
         options.allow_retake,
         options.show_in_assigned_tests,
+        requestKey,
+        requestKey ? fingerprint : null,
       ],
     );
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    if (e.code === "23505") return fail(res, 409, "Atribuirea există deja.");
+    if (e.code === "23514") return fail(res, 400, "Interval de atribuire invalid.");
+    throw e;
+  } finally {
+    client.release();
+  }
     // Atribuirea a fost salvată. Eșecul notificării nu anulează atribuirea.
     try {
       if (options.notify_on_assignment)
@@ -1247,17 +1459,16 @@ const assign = asyncRoute(async (req, res) => {
     } catch (notificationError) {
       console.error("TEST ASSIGNMENT NOTIFICATION ERROR:", notificationError);
     }
-    res.status(201).json({ assignment: r.rows[0] });
-  } catch (e) {
-    if (e.code === "23505") return fail(res, 409, "Atribuirea există deja.");
-    if (e.code === "23514") return fail(res, 400, "Interval de atribuire invalid.");
-    throw e;
-  }
+    const { request_fingerprint, request_key, ...assignment } = r.rows[0];
+    res.status(201).json({ assignment });
 });
 const listAssigned = asyncRoute(async (req, res) => {
   const r = await pool.query(
     `SELECT a.id AS id, a.id AS assignment_id, v.id AS version_id,
-      t.id AS test_id, t.title, v.version_number, v.duration_minutes, v.monitor_tabs,
+      t.id AS test_id, t.title, v.version_number, v.duration_minutes,
+      (COALESCE((SELECT at.applied_integrity_policy FROM professional_test_attempts at WHERE at.assignment_id=a.id AND at.user_id_snapshot=$1 AND at.status='IN_PROGRESS' AND at.expires_at>now() LIMIT 1),v.integrity_policy,s.policy) <> 'OFF') AS monitor_tabs,
+      COALESCE((SELECT at.applied_integrity_policy FROM professional_test_attempts at WHERE at.assignment_id=a.id AND at.user_id_snapshot=$1 AND at.status='IN_PROGRESS' AND at.expires_at>now() LIMIT 1),v.integrity_policy,s.policy) AS integrity_policy,
+      COALESCE((SELECT at.applied_warning_limit FROM professional_test_attempts at WHERE at.assignment_id=a.id AND at.user_id_snapshot=$1 AND at.status='IN_PROGRESS' AND at.expires_at>now() LIMIT 1),CASE WHEN v.integrity_policy IS NULL THEN s.warning_limit ELSE v.tab_warning_limit END) AS tab_warning_limit,
       CASE WHEN v.allow_retake AND a.allow_retake THEN v.max_attempts ELSE 1 END AS max_attempts,
       a.available_from, a.deadline_at AS available_until, a.deadline_at,
       a.assigned_at, a.allow_retake, a.block_after_expiry,
@@ -1281,7 +1492,8 @@ const listAssigned = asyncRoute(async (req, res) => {
      FROM professional_test_assignments a
      JOIN professional_test_versions v ON v.id=a.version_id
      JOIN professional_tests t ON t.id=v.test_id
-     WHERE v.status='PUBLISHED' AND t.archived_at IS NULL AND a.revoked_at IS NULL
+     CROSS JOIN professional_test_integrity_settings s
+     WHERE s.id=1 AND v.status='PUBLISHED' AND t.archived_at IS NULL AND a.revoked_at IS NULL
        AND a.show_in_assigned_tests
        AND (a.target_type='ALL' OR (a.target_type='USER' AND a.user_id=$1)
          OR (a.target_type='GROUP' AND EXISTS(SELECT 1 FROM professional_test_group_members gm
@@ -1300,7 +1512,7 @@ const startAttempt = asyncRoute(async (req, res) => {
   const c = await pool.connect();
   try {
     await c.query("BEGIN");
-    const v = await versionAccess(c, id);
+    const v = await versionAccess(c, id, true);
     if (!v || v.status !== "PUBLISHED" || v.archived_at) {
       await c.query("ROLLBACK");
       return fail(res, 404, "Test indisponibil.");
@@ -1327,6 +1539,9 @@ const startAttempt = asyncRoute(async (req, res) => {
       return fail(res, 409, "Selectează atribuirea concretă a testului.");
     }
     const assignment = found.rows[0];
+    const confirmedPolicy = req.body?.confirmed_integrity_policy;
+    const confirmedLimit = req.body?.confirmed_warning_limit;
+    const confirmMatches = (policy,limit) => confirmedPolicy === undefined || (confirmedPolicy === policy && (policy !== "WARNING" || confirmedLimit === limit));
     const active = await c.query(
       `SELECT * FROM professional_test_attempts
        WHERE assignment_id=$1 AND user_id_snapshot=$2 AND status='IN_PROGRESS' FOR UPDATE`,
@@ -1334,6 +1549,10 @@ const startAttempt = asyncRoute(async (req, res) => {
     );
     if (active.rowCount) {
       if (new Date(active.rows[0].expires_at) > new Date()) {
+        if (!confirmMatches(active.rows[0].applied_integrity_policy,active.rows[0].applied_warning_limit)) {
+          await c.query("ROLLBACK");
+          return res.status(409).json({code:"INTEGRITY_POLICY_CHANGED",message:"Regula de integritate diferă. Consultă din nou instrucțiunile."});
+        }
         await c.query("COMMIT");
         return res.json({
           attempt: { id: active.rows[0].id, status: active.rows[0].status },
@@ -1375,7 +1594,9 @@ const startAttempt = asyncRoute(async (req, res) => {
       }
     }
     let selectedIds = null;
-    if (Number(v.question_limit) > 0) {
+    const dynamicRules=await c.query('SELECT rule_no,quota FROM pt6_rules WHERE version_id=$1 ORDER BY rule_no',[id]);
+    if(dynamicRules.rowCount){selectedIds=[];for(const rule of dynamicRules.rows){const sample=await c.query('SELECT question_id AS id FROM pt6_rule_questions WHERE version_id=$1 AND rule_no=$2 ORDER BY random() LIMIT $3',[id,rule.rule_no,rule.quota]);if(sample.rowCount!==Number(rule.quota)){await c.query('ROLLBACK');return fail(res,409,'Banca dinamică este insuficientă.');}selectedIds.push(...sample.rows.map(q=>q.id));}}
+    else if (Number(v.question_limit) > 0) {
       const sample = await c.query(
         "SELECT id FROM professional_test_questions WHERE version_id=$1 ORDER BY random() LIMIT $2",
         [id, v.question_limit],
@@ -1386,11 +1607,16 @@ const startAttempt = asyncRoute(async (req, res) => {
       }
       selectedIds = sample.rows.map((q) => q.id);
     }
+    const integrity = await effectiveIntegrity(c,v);
+    if (!confirmMatches(integrity.policy,integrity.warning_limit)) {
+      await c.query("COMMIT");
+      return res.status(409).json({code:"INTEGRITY_POLICY_CHANGED",message:"Regula de integritate s-a modificat. Consultă din nou instrucțiunile."});
+    }
     const r = await c.query(
       `INSERT INTO professional_test_attempts
-       (version_id,assignment_id,user_id,user_id_snapshot,user_name_snapshot,attempt_number,expires_at,selected_question_ids)
+       (version_id,assignment_id,user_id,user_id_snapshot,user_name_snapshot,attempt_number,expires_at,selected_question_ids,applied_integrity_policy,applied_warning_limit)
        VALUES($1,$2,$3,$3,$4,$5,LEAST(now()+($6::int * interval '1 minute'),
-        COALESCE($7::timestamptz,'infinity'::timestamptz)), $8::bigint[]) RETURNING *`,
+        COALESCE($7::timestamptz,'infinity'::timestamptz)), $8::bigint[], $9, $10) RETURNING *`,
       [
         id,
         assignment.id,
@@ -1400,6 +1626,8 @@ const startAttempt = asyncRoute(async (req, res) => {
         v.duration_minutes,
         assignment.block_after_expiry ? assignment.deadline_at : null,
         selectedIds,
+        integrity.policy,
+        integrity.warning_limit,
       ],
     );
     await c.query("COMMIT");
@@ -1454,7 +1682,7 @@ async function finalize(c, a, status, reason = status === "EXPIRED" ? "TIME" : "
   );
   if (!v.rowCount) throw new Error("Versiunea testului nu există.");
   const qs = await c.query(
-    "SELECT id,points,question_type FROM professional_test_questions WHERE version_id=$1 AND ($2::bigint[] IS NULL OR id=ANY($2::bigint[]))",
+    "SELECT id,points,question_type,interactive_config FROM professional_test_questions WHERE version_id=$1 AND ($2::bigint[] IS NULL OR id=ANY($2::bigint[]))",
     [a.version_id, a.selected_question_ids ?? null],
   );
   if (
@@ -1463,34 +1691,62 @@ async function finalize(c, a, status, reason = status === "EXPIRED" ? "TIME" : "
   )
     throw new Error("Selecția întrebărilor este inconsistentă.");
   const total = qs.rows.reduce((s, q) => s + Number(q.points), 0);
-  let earned = 0;
-  for (const q of qs.rows) {
-    const o = await c.query(
-      "SELECT id,is_correct FROM professional_test_options WHERE question_id=$1",
-      [q.id],
-    );
-    const correct = o.rows
-      .filter((x) => x.is_correct)
-      .map((x) => String(x.id))
-      .sort();
-    const ans = await c.query(
-      "SELECT id,selected_option_ids FROM professional_test_attempt_answers WHERE attempt_id=$1 AND question_id=$2",
-      [a.id, q.id],
-    );
-    const selected = (ans.rows[0]?.selected_option_ids || []).map(String).sort();
-    const good = correct.length === selected.length && correct.every((x, i) => x === selected[i]);
-    const pts = scoreQuestion(q, correct, selected, v.rows[0].scoring_mode);
-    earned += pts;
-    if (ans.rowCount)
-      await c.query(
-        "UPDATE professional_test_attempt_answers SET is_correct=$2,awarded_points=$3 WHERE id=$1",
-        [ans.rows[0].id, good, pts],
-      );
+  // Read the options and saved answers in two set-based queries, not per question.
+  // All reads and writes stay in the existing transaction with the attempt row locked.
+  const qids = qs.rows.map(q => q.id);
+  const opts = await c.query(
+    "SELECT id,question_id,is_correct,correct_rank FROM professional_test_options WHERE question_id=ANY($1::bigint[])", [qids]);
+  const ans = await c.query(
+    "SELECT id,question_id,selected_option_ids,answer_data FROM professional_test_attempt_answers WHERE attempt_id=$1 AND question_id=ANY($2::bigint[])", [a.id,qids]);
+  const byQuestion = new Map();
+  for (const o of opts.rows) {
+    const key=String(o.question_id);
+    if (!byQuestion.has(key)) byQuestion.set(key,[]);
+    byQuestion.get(key).push(o);
   }
+  const answers = new Map(ans.rows.map(row => [String(row.question_id),row]));
+  const updates = [];
+  let earned = 0;
+  let manualPending = false;
+  for (const q of qs.rows) {
+    const answer=answers.get(String(q.id));
+    if (interactive.advanced(q.question_type)) {
+      const score=interactive.evaluate(q.question_type,q.interactive_config,answer?.answer_data??null,q.points);
+      manualPending ||= score.pending;
+      earned += score.points ?? 0;
+      if (answer) updates.push({id:String(answer.id),is_correct:score.good,awarded_points:score.points});
+      continue;
+    }
+    const options=byQuestion.get(String(q.id)) || [];
+    const ordering=q.question_type === "ORDERING";
+    const correct=ordering ? [...options].sort((x,y)=>x.correct_rank-y.correct_rank).map(x=>String(x.id)) : options.filter(x=>x.is_correct).map(x=>String(x.id)).sort();
+    const selected=(answer?.selected_option_ids || []).map(String);
+    if (!ordering) selected.sort();
+    const good=correct.length === selected.length && correct.every((x,i)=>x === selected[i]);
+    const pts=ordering ? (good ? Number(q.points) : 0) : scoreQuestion(q,correct,selected,v.rows[0].scoring_mode);
+    earned += pts;
+    if (answer) updates.push({id:String(answer.id),is_correct:good,awarded_points:pts});
+  }
+  if (updates.length) {
+    const updated=await c.query(`UPDATE professional_test_attempt_answers a
+      SET is_correct=p.is_correct,awarded_points=p.awarded_points
+      FROM jsonb_to_recordset($2::jsonb) AS p(id bigint,is_correct boolean,awarded_points numeric)
+      WHERE a.attempt_id=$1 AND a.id=p.id`,[a.id,JSON.stringify(updates)]);
+    if (updated.rowCount !== updates.length) throw new Error("Actualizarea răspunsurilor este inconsistentă.");
+  }
+  const settings = v.rows[0];
+  const {pct,grade,passed}=calculateGrade(earned,total,settings);
+  const r = await c.query(
+    `UPDATE professional_test_attempts SET status=$2,submitted_at=CASE WHEN $8='TIME' THEN LEAST(expires_at,now()) ELSE now() END,earned_points=$3,total_points=$4,percentage=$5,grade=$6,passed=$7,completion_reason=$8,manual_pending=$9 WHERE id=$1 RETURNING *`,
+    [a.id, status, manualPending?null:earned, total, manualPending?null:pct, manualPending?null:grade, manualPending?null:passed, reason,manualPending],
+  );
+  if(!manualPending) await queueFinalResult(c,a,settings);
+  return r.rows[0];
+}
+function calculateGrade(earned,total,settings) {
   const pct = total ? Math.round((earned / total) * 10000) / 100 : 0;
   // Procentul rămâne independent de modul de afișare a notei.
   // Scara de notare pornește de la 1 și ajunge la max_grade la 100%.
-  const settings = v.rows[0];
   const maxGrade = Number(settings.max_grade);
   if (!Number.isFinite(maxGrade) || maxGrade < 1 || maxGrade > 100) {
     throw new Error("Nota maximă configurată este invalidă.");
@@ -1506,10 +1762,9 @@ async function finalize(c, a, status, reason = status === "EXPIRED" ? "TIME" : "
   const factor = 10 ** decimals;
   const rawGrade = 1 + ((maxGrade - 1) * earned) / (total || 1);
   const grade = Math.round((rawGrade + Number.EPSILON) * factor) / factor;
-  const r = await c.query(
-    `UPDATE professional_test_attempts SET status=$2,submitted_at=now(),earned_points=$3,total_points=$4,percentage=$5,grade=$6,passed=$7,completion_reason=$8 WHERE id=$1 RETURNING *`,
-    [a.id, status, earned, total, pct, grade, pct >= Number(v.rows[0].passing_percentage), reason],
-  );
+  return {pct,grade,passed:pct>=Number(settings.passing_percentage)};
+}
+async function queueFinalResult(c,a,settings) {
   // Finalizarea este serializată prin blocarea încercării. Notificarea nu dezvăluie nota.
   if (settings.notify_result && a.user_id != null) {
     const link = `/testare/incercari/${encodeURIComponent(a.id)}/rezultat`;
@@ -1538,7 +1793,6 @@ async function finalize(c, a, status, reason = status === "EXPIRED" ? "TIME" : "
       console.error("RESULT NOTIFICATION ERROR:", error.code);
     }
   }
-  return r.rows[0];
 }
 // Finalizează atomic o încercare expirată, inclusiv dacă browserul a fost închis.
 // Blocarea rândului împiedică evaluarea dublă la cereri concurente.
@@ -1562,17 +1816,9 @@ async function finalizeExpiredAttempt(attemptId, userId, pageToken = null) {
       return finished;
     }
     if (attempt.status === "IN_PROGRESS" && pageToken !== null) {
-      const security = (
-        await client.query("SELECT monitor_tabs FROM professional_test_versions WHERE id=$1", [
-          attempt.version_id,
-        ])
-      ).rows[0];
-      if (security?.monitor_tabs) {
+      if (attemptPolicy(attempt) === "AUTO_FINISH") {
         if (attempt.integrity_page_token && attempt.integrity_page_token !== pageToken) {
-          await client.query(
-            "INSERT INTO professional_test_integrity_events(attempt_id,event_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
-            [attempt.id, pageToken],
-          );
+          await recordIntegrityEvent(client, attempt, pageToken, "PAGE_REOPENED");
           const finished = await finalize(client, attempt, "SUBMITTED", "TAB_EXIT");
           await client.query("COMMIT");
           return finished;
@@ -1594,6 +1840,53 @@ async function finalizeExpiredAttempt(attemptId, userId, pageToken = null) {
     client.release();
   }
 }
+// Sarcină internă, apelată numai de cron sau de operatorul backendului.
+// Fiecare încercare are propria tranzacție; cererile concurente sunt omise.
+async function processExpiredTestAttempts({ limit = 10 } = {}) {
+  const size = Math.min(100, Math.max(1, Math.trunc(Number(limit) || 10)));
+  const candidates = await pool.query(
+    `SELECT id FROM professional_test_attempts
+     WHERE status='IN_PROGRESS' AND expires_at <= now()
+     ORDER BY expires_at, id LIMIT $1`,
+    [size],
+  );
+  const stats = { checked: candidates.rowCount, finalized: 0, skipped: 0, failed: 0 };
+  for (const candidate of candidates.rows) {
+    let client;
+    try {
+      client = await pool.connect();
+      await client.query("BEGIN");
+      const locked = await client.query(
+        `SELECT * FROM professional_test_attempts
+         WHERE id=$1 AND status='IN_PROGRESS' AND expires_at <= now()
+         FOR UPDATE SKIP LOCKED`,
+        [candidate.id],
+      );
+      if (!locked.rowCount) {
+        await client.query("COMMIT");
+        stats.skipped++;
+        continue;
+      }
+      await finalize(client, locked.rows[0], "EXPIRED", "TIME");
+      await client.query("COMMIT");
+      stats.finalized++;
+    } catch (error) {
+      if (client) {
+        try { await client.query("ROLLBACK"); }
+        catch (rollbackError) {
+          client.release(rollbackError);
+          client = null;
+        }
+      }
+      stats.failed++;
+      console.error("EXPIRED TEST ATTEMPT ERROR:", candidate.id, error.code || error.name);
+    } finally {
+      if (client) client.release();
+    }
+  }
+  return stats;
+}
+
 const attemptData = asyncRoute(async (req, res) => {
   const id = integer(req.params.attemptId);
   if (!id) return fail(res, 400, "ID invalid.");
@@ -1611,7 +1904,7 @@ const attemptData = asyncRoute(async (req, res) => {
   }
   const questions = await orderedAttemptQuestions(pool, a);
   const saved = await pool.query(
-    "SELECT question_id,selected_option_ids FROM professional_test_attempt_answers WHERE attempt_id=$1",
+    "SELECT question_id,selected_option_ids,answer_data FROM professional_test_attempt_answers WHERE attempt_id=$1",
     [id],
   );
   const navigation_mode = await navigationModeFor(pool, a);
@@ -1627,11 +1920,11 @@ const attemptData = asyncRoute(async (req, res) => {
       [a.version_id],
     )
   ).rows[0];
-  if (security?.monitor_tabs && !pageToken)
+  if (attemptPolicy(a) === "AUTO_FINISH" && !pageToken)
     return fail(res, 400, "Actualizează aplicația pentru testarea monitorizată.");
   delete a.integrity_page_token;
   res.json({
-    attempt: { ...a, ...security, navigation_mode },
+    attempt: { ...a, ...security, monitor_tabs: attemptPolicy(a) !== "OFF", integrity_policy: attemptPolicy(a), tab_warning_limit: a.applied_warning_limit, navigation_mode },
     questions: visibleQuestions(questions, a.current_question_index, navigation_mode),
     answers: saved.rows,
   });
@@ -1645,7 +1938,8 @@ const saveAnswer = asyncRoute(async (req, res) => {
   const idlePoll = req.body.action === "idle_poll";
   if (idlePoll && typeof req.body.active !== "boolean")
     return fail(res, 400, "Activitate invalidă.");
-  if (tabEvent && !/^[a-zA-Z0-9-]{16,80}$/.test(String(req.body.event_id || "")))
+  const eventKind = req.body.event_kind ?? "PAGE_HIDDEN";
+  if (tabEvent && (!/^[a-zA-Z0-9-]{16,80}$/.test(String(req.body.event_id || "")) || !EVENT_KINDS.has(eventKind)))
     return fail(res, 400, "Eveniment invalid.");
   if (
     !id ||
@@ -1680,7 +1974,7 @@ const saveAnswer = asyncRoute(async (req, res) => {
       await c.query("COMMIT");
       return fail(res, 409, "Timpul a expirat. Încercarea a fost finalizată automat.");
     }
-    if (a.integrity_page_token && req.body.page_token !== a.integrity_page_token) {
+    if (attemptPolicy(a) === "AUTO_FINISH" && a.integrity_page_token && req.body.page_token !== a.integrity_page_token) {
       await c.query("ROLLBACK");
       return fail(res, 409, "Sesiunea de testare nu mai este validă.");
     }
@@ -1719,35 +2013,15 @@ const saveAnswer = asyncRoute(async (req, res) => {
       return res.json({ enabled: true, remaining: left });
     }
     if (tabEvent) {
-      const security = (
-        await c.query(
-          "SELECT monitor_tabs,tab_warning_limit FROM professional_test_versions WHERE id=$1",
-          [a.version_id],
-        )
-      ).rows[0];
-      if (!security?.monitor_tabs) {
+      const policy = attemptPolicy(a);
+      if (policy === "OFF") {
         await c.query("COMMIT");
-        return res.json({ monitored: false });
+        return res.json({ monitored: false, finished: false });
       }
-      await c.query(
-        `INSERT INTO professional_test_integrity_events(attempt_id,event_id) VALUES($1,$2) ON CONFLICT DO NOTHING`,
-        [id, req.body.event_id],
-      );
-      const count = (
-        await c.query(
-          "SELECT COUNT(*)::int AS count FROM professional_test_integrity_events WHERE attempt_id=$1",
-          [id],
-        )
-      ).rows[0].count;
-      const finished = await finalize(c, a, "SUBMITTED", "TAB_EXIT");
+      const {count,finish} = await recordIntegrityEvent(c,a,req.body.event_id,eventKind);
+      const finished = finish ? await finalize(c,a,"SUBMITTED","TAB_EXIT") : null;
       await c.query("COMMIT");
-      return res.json({
-        monitored: true,
-        finished: true,
-        completion_reason: finished.completion_reason,
-        tab_event_count: count,
-        tab_warning_limit: security.tab_warning_limit,
-      });
+      return res.json({monitored:true,finished:finish,integrity_policy:policy,completion_reason:finished?.completion_reason ?? null,tab_event_count:count,tab_warning_limit:a.applied_warning_limit});
     }
     const mode = await navigationModeFor(c, a);
     if (mode === "sequential" || advancing) {
@@ -1774,14 +2048,20 @@ const saveAnswer = asyncRoute(async (req, res) => {
       }
     }
     const q = await c.query(
-      "SELECT id,question_type FROM professional_test_questions WHERE id=$1 AND version_id=$2 AND ($3::bigint[] IS NULL OR id=ANY($3::bigint[]))",
+      "SELECT id,question_type,interactive_config FROM professional_test_questions WHERE id=$1 AND version_id=$2 AND ($3::bigint[] IS NULL OR id=ANY($3::bigint[]))",
       [qid, a.version_id, a.selected_question_ids ?? null],
     );
     if (!q.rowCount) {
       await c.query("ROLLBACK");
       return fail(res, 400, "Întrebare invalidă.");
     }
-    if (q.rows[0].question_type !== "MULTIPLE_CHOICE" && ids.length > 1) {
+    const question=q.rows[0];
+    const structured=interactive.advanced(question.question_type);
+    const answerData=req.body.answer_data ?? null;
+    if((structured && (ids.length!==0 || !interactive.validateAnswer(question.question_type,question.interactive_config,answerData))) || (!structured && answerData!==null)) {
+      await c.query("ROLLBACK");return fail(res,400,"Răspuns interactiv invalid.");
+    }
+    if (!["MULTIPLE_CHOICE", "ORDERING"].includes(q.rows[0].question_type) && ids.length > 1) {
       await c.query("ROLLBACK");
       return fail(res, 400, "Este permis un singur răspuns.");
     }
@@ -1794,8 +2074,8 @@ const saveAnswer = asyncRoute(async (req, res) => {
       return fail(res, 400, "Opțiune invalidă.");
     }
     await c.query(
-      `INSERT INTO professional_test_attempt_answers(attempt_id,version_id,question_id,selected_option_ids) VALUES($1,$2,$3,$4::bigint[]) ON CONFLICT(attempt_id,question_id) DO UPDATE SET selected_option_ids=EXCLUDED.selected_option_ids,saved_at=now()`,
-      [id, a.version_id, qid, ids],
+      `INSERT INTO professional_test_attempt_answers(attempt_id,version_id,question_id,selected_option_ids,answer_data) VALUES($1,$2,$3,$4::bigint[],$5::jsonb) ON CONFLICT(attempt_id,question_id) DO UPDATE SET selected_option_ids=EXCLUDED.selected_option_ids,answer_data=EXCLUDED.answer_data,saved_at=now()`,
+      [id, a.version_id, qid, ids, answerData===null?null:JSON.stringify(interactive.canonicalAnswer(question.question_type,answerData))],
     );
     await c.query(
       "UPDATE professional_test_attempts SET idle_last_activity_at=clock_timestamp() WHERE id=$1",
@@ -1869,11 +2149,11 @@ const attemptReview = asyncRoute(async (req, res) => {
   const a = found.rows[0];
   if (a.status === "IN_PROGRESS") return fail(res, 409, "Testul nu este finalizat.");
 
-  const reveal =
+  const reveal = !a.manual_pending && (
     a.reveal_answers === "AFTER_SUBMISSION" ||
     (a.reveal_answers === "AFTER_DEADLINE" &&
       a.available_until &&
-      new Date(a.available_until).getTime() <= Date.now());
+      new Date(a.available_until).getTime() <= Date.now()));
   // NEVER și MANUAL rămân închise; MANUAL necesită un mecanism separat de autorizare.
   const questions = await attemptQuestionList(pool, a, reveal);
   // Explicațiile nu sunt afișate dacă setarea este dezactivată, chiar după dezvăluire.
@@ -1884,7 +2164,7 @@ const attemptReview = asyncRoute(async (req, res) => {
     }
   }
   const saved = await pool.query(
-    `SELECT question_id,selected_option_ids,is_correct,awarded_points
+    `SELECT question_id,selected_option_ids,is_correct,awarded_points,answer_data,manual_feedback,manual_evaluated_at
      FROM professional_test_attempt_answers WHERE attempt_id=$1`,
     [id],
   );
@@ -1896,7 +2176,10 @@ const attemptReview = asyncRoute(async (req, res) => {
       selected_option_ids: (answer?.selected_option_ids || []).map(String),
       is_correct: answer?.is_correct === true,
       awarded_points: Number(answer?.awarded_points || 0),
-      answered: Boolean(answer?.selected_option_ids?.length),
+      answered: Boolean(answer?.selected_option_ids?.length || answer?.answer_data != null),
+      answer_data: answer?.answer_data ?? null,
+      manual_feedback: reveal && a.show_explanations ? (answer?.manual_feedback ?? null) : null,
+      manual_evaluated_at: reveal ? (answer?.manual_evaluated_at ?? null) : null,
     };
     if (reveal) item.is_partial = item.answered && !item.is_correct && item.awarded_points > 0;
     if (!a.show_grade || a.grading_mode === "grade") delete item.awarded_points;
@@ -1926,6 +2209,7 @@ const attemptReview = asyncRoute(async (req, res) => {
       show_grade: a.show_grade,
       grading_mode: a.grading_mode,
       passed: a.passed,
+      manual_pending: a.manual_pending,
       earned_points: a.show_grade && a.grading_mode !== "grade" ? a.earned_points : null,
       total_points: a.show_grade && a.grading_mode !== "grade" ? a.total_points : null,
       duration_seconds: durationSeconds,
@@ -1938,7 +2222,7 @@ const attemptReview = asyncRoute(async (req, res) => {
 
 const myResults = asyncRoute(async (req, res) => {
   const r = await pool.query(
-    `SELECT a.id,a.version_id,a.assignment_id,a.attempt_number,a.status,a.started_at,a.submitted_at,CASE WHEN a.submitted_at IS NOT NULL THEN GREATEST(0,FLOOR(EXTRACT(EPOCH FROM (a.submitted_at-a.started_at))))::int ELSE NULL END AS duration_seconds,CASE WHEN v.show_grade AND v.grading_mode <> 'grade' THEN a.percentage END AS percentage,CASE WHEN v.show_grade AND v.grading_mode <> 'percent' THEN a.grade END AS grade,v.show_grade,v.grading_mode,CASE WHEN v.show_grade AND v.grading_mode <> 'percent' THEN v.max_grade END AS max_grade,a.passed,t.title FROM professional_test_attempts a JOIN professional_test_versions v ON v.id=a.version_id JOIN professional_tests t ON t.id=v.test_id WHERE a.user_id_snapshot=$1 ORDER BY a.started_at DESC LIMIT 100`,
+    `SELECT a.id,a.version_id,a.assignment_id,a.attempt_number,a.status,a.started_at,a.submitted_at,CASE WHEN a.submitted_at IS NOT NULL THEN GREATEST(0,FLOOR(EXTRACT(EPOCH FROM (a.submitted_at-a.started_at))))::int ELSE NULL END AS duration_seconds,CASE WHEN v.show_grade AND v.grading_mode <> 'grade' THEN a.percentage END AS percentage,CASE WHEN v.show_grade AND v.grading_mode <> 'percent' THEN a.grade END AS grade,v.show_grade,v.grading_mode,CASE WHEN v.show_grade AND v.grading_mode <> 'percent' THEN v.max_grade END AS max_grade,a.passed,a.manual_pending,t.title FROM professional_test_attempts a JOIN professional_test_versions v ON v.id=a.version_id JOIN professional_tests t ON t.id=v.test_id WHERE a.user_id_snapshot=$1 ORDER BY a.started_at DESC LIMIT 100`,
     [req.user.id],
   );
   res.json({ results: r.rows });
@@ -1947,7 +2231,8 @@ const listVersionAssignments = asyncRoute(async (req, res) => {
   const id = integer(req.params.versionId);
   if (!id) return fail(res, 400, "ID invalid.");
   const v = await versionAccess(pool, id);
-  if (!v || v.archived_at) return fail(res, 404, "Versiune inexistentă.");
+  if (!v)
+  return fail(res, 404, "Versiune inexistentă.");
   if (!canManage(req, v)) return fail(res, 403, "Acces interzis.");
   // Se expandează destinatarii USER, GROUP și ALL; nu se dezvăluie răspunsuri.
   const r = await pool.query(
@@ -2006,7 +2291,7 @@ async function finalizeExpiredForManager(attemptId, req) {
       [attemptId],
     );
     const attempt = result.rows[0];
-    if (!attempt || attempt.archived_at || !canManage(req, attempt)) {
+    if (!attempt || !canManage(req, attempt)) {
       await client.query("ROLLBACK");
       return false;
     }
@@ -2031,7 +2316,7 @@ const managerAttemptReview = asyncRoute(async (req, res) => {
   const authorized = await finalizeExpiredForManager(id, req);
   if (!authorized) return fail(res, 404, "Lucrarea nu există sau accesul este interzis.");
   const result = await pool.query(
-    `SELECT a.*, t.title, t.created_by, t.archived_at, v.monitor_tabs, v.tab_warning_limit
+    `SELECT a.*, t.title, t.created_by, t.archived_at, (COALESCE(a.applied_integrity_policy,CASE WHEN v.monitor_tabs THEN 'AUTO_FINISH' ELSE 'OFF' END) <> 'OFF') AS monitor_tabs, COALESCE(a.applied_warning_limit,v.tab_warning_limit) AS tab_warning_limit, a.applied_integrity_policy AS integrity_policy
      FROM professional_test_attempts a
      JOIN professional_test_versions v ON v.id=a.version_id
      JOIN professional_tests t ON t.id=v.test_id
@@ -2039,12 +2324,13 @@ const managerAttemptReview = asyncRoute(async (req, res) => {
     [id],
   );
   const a = result.rows[0];
-  if (!a || a.archived_at) return fail(res, 404, "Lucrarea nu există.");
+  if (!a)
+  return fail(res, 404, "Lucrarea nu există.");
   if (!canManage(req, a)) return fail(res, 403, "Nu ai permisiunea de a consulta această lucrare.");
   if (a.status === "IN_PROGRESS") return fail(res, 409, "Lucrarea este încă în desfășurare.");
   const questions = await attemptQuestionList(pool, a, true);
   const saved = await pool.query(
-    `SELECT question_id, selected_option_ids, is_correct, awarded_points
+    `SELECT question_id, selected_option_ids, is_correct, awarded_points,answer_data,manual_feedback,manual_evaluated_at,manual_evaluated_by
      FROM professional_test_attempt_answers WHERE attempt_id=$1`,
     [id],
   );
@@ -2055,6 +2341,8 @@ const managerAttemptReview = asyncRoute(async (req, res) => {
       version_id: a.version_id,
       attempt_number: a.attempt_number,
       user_name_snapshot: a.user_name_snapshot,
+      integrity_policy: a.integrity_policy,
+      integrity_events: await integrityEvents(pool,id),
       monitor_tabs: a.monitor_tabs,
       tab_warning_limit: a.tab_warning_limit,
       tab_event_times: (
@@ -2076,6 +2364,7 @@ const managerAttemptReview = asyncRoute(async (req, res) => {
       percentage: a.percentage,
       grade: a.grade,
       passed: a.passed,
+      manual_pending: a.manual_pending,
       earned_points: a.earned_points,
       total_points: a.total_points,
       title: a.title,
@@ -2085,12 +2374,40 @@ const managerAttemptReview = asyncRoute(async (req, res) => {
       return {
         ...q,
         selected_option_ids: (answer?.selected_option_ids || []).map(String),
-        answered: Boolean(answer?.selected_option_ids?.length),
+        answered: Boolean(answer?.selected_option_ids?.length || answer?.answer_data != null),
+      answer_data: answer?.answer_data ?? null,
+      manual_feedback: answer?.manual_feedback ?? null,
+      manual_evaluated_at: answer?.manual_evaluated_at ?? null,
+        manual_evaluated_by: answer?.manual_evaluated_by ?? null,
         is_correct: answer?.is_correct ?? null,
         awarded_points: Number(answer?.awarded_points || 0),
       };
     }),
   });
+});
+
+const gradeManualAttempt = asyncRoute(async (req,res)=>{
+  const id=integer(req.params.attemptId), grades=req.body?.grades;
+  if(!id||!Array.isArray(grades)||!grades.length||grades.length>10000||!grades.every(g=>g&&integer(g.question_id)&&typeof g.points==='number'&&Number.isFinite(g.points)&&g.points>=0&&Math.abs(g.points*100-Math.round(g.points*100))<1e-7&&typeof g.feedback==='string'&&g.feedback.trim().length>0&&g.feedback.length<=4000)||new Set(grades.map(g=>String(g.question_id))).size!==grades.length) return fail(res,400,"Evaluare manuală invalidă.");
+  if(!isManager(req))return fail(res,403,"Acces interzis.");
+  const c=await pool.connect();
+  try {
+    await c.query("BEGIN");
+    const r=await c.query(`SELECT a.*,t.created_by,v.passing_percentage,v.max_grade,v.rounding_mode,v.notify_result FROM professional_test_attempts a JOIN professional_test_versions v ON v.id=a.version_id JOIN professional_tests t ON t.id=v.test_id WHERE a.id=$1 FOR UPDATE OF a`,[id]);
+    const a=r.rows[0];
+    if(!a||!canManage(req,a)){await c.query("ROLLBACK");return fail(res,404,"Lucrare indisponibilă.");}
+    if(!a.manual_pending||!['SUBMITTED','EXPIRED'].includes(a.status)){await c.query("ROLLBACK");return fail(res,409,"Lucrarea nu mai așteaptă evaluare manuală.");}
+    const pending=await c.query(`SELECT ans.id,ans.question_id,q.points FROM professional_test_attempt_answers ans JOIN professional_test_questions q ON q.id=ans.question_id AND q.version_id=ans.version_id WHERE ans.attempt_id=$1 AND q.question_type='FREE_TEXT' AND ans.answer_data IS NOT NULL AND ans.manual_evaluated_at IS NULL AND ans.awarded_points IS NULL FOR UPDATE OF ans`,[id]);
+    if(!pending.rowCount||grades.length!==pending.rowCount||!pending.rows.every(row=>grades.some(g=>String(g.question_id)===String(row.question_id)&&g.points<=Number(row.points)))){await c.query("ROLLBACK");return fail(res,400,"Acordă un punctaj valid pentru fiecare răspuns în așteptare.");}
+    for(const row of pending.rows){const g=grades.find(x=>String(x.question_id)===String(row.question_id));await c.query("UPDATE professional_test_attempt_answers SET awarded_points=$2,is_correct=$3,manual_evaluated_by=$4,manual_evaluated_at=now(),manual_feedback=$5 WHERE id=$1",[row.id,g.points,g.points===Number(row.points),req.user.id,g.feedback.trim()]);}
+    const earned=Number((await c.query("SELECT COALESCE(SUM(awarded_points),0) AS n FROM professional_test_attempt_answers WHERE attempt_id=$1",[id])).rows[0].n);
+    const total=Number(a.total_points);
+    if(!Number.isFinite(total)||earned>total||earned<0)throw new Error("Punctaj inconsistent.");
+    const {pct,grade,passed}=calculateGrade(earned,total,a);
+    await c.query("UPDATE professional_test_attempts SET earned_points=$2,percentage=$3,grade=$4,passed=$5,manual_pending=false WHERE id=$1",[id,earned,pct,grade,passed]);
+    await queueFinalResult(c,a,a);
+    await c.query("COMMIT");res.json({message:"Evaluarea a fost finalizată."});
+  } catch(e){await c.query("ROLLBACK");throw e;} finally {c.release();}
 });
 
 const managerResults = asyncRoute(async (req, res) => {
@@ -2105,16 +2422,20 @@ const managerResults = asyncRoute(async (req, res) => {
             CASE WHEN a.submitted_at IS NOT NULL
               THEN GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (a.submitted_at-a.started_at))))::int
               ELSE NULL END AS duration_seconds,
-            a.percentage, a.grade, a.passed, t.title AS test_title,
+            a.percentage, a.grade, a.passed, a.manual_pending, t.title AS test_title,
             t.category AS category_name,
-            v.monitor_tabs, v.tab_warning_limit, v.notify_result,
+            (COALESCE(a.applied_integrity_policy,CASE WHEN v.monitor_tabs THEN 'AUTO_FINISH' ELSE 'OFF' END) <> 'OFF') AS monitor_tabs, COALESCE(a.applied_warning_limit,v.tab_warning_limit) AS tab_warning_limit, a.applied_integrity_policy AS integrity_policy, v.notify_result,
             d.status AS result_email_status, d.created_at AS result_email_created_at,
             d.updated_at AS result_email_updated_at, d.detail AS result_email_detail,
             (SELECT COUNT(*)::int FROM professional_test_integrity_events e WHERE e.attempt_id=a.id) AS tab_event_count,
             COALESCE((SELECT jsonb_agg(recent.created_at ORDER BY recent.created_at DESC) FROM (
               SELECT e.created_at FROM professional_test_integrity_events e
               WHERE e.attempt_id=a.id ORDER BY e.created_at DESC LIMIT 100
-            ) recent), '[]'::jsonb) AS tab_event_times
+            ) recent), '[]'::jsonb) AS tab_event_times,
+            COALESCE((SELECT jsonb_agg(to_jsonb(recent) ORDER BY recent.created_at DESC,recent.event_number DESC) FROM (
+              SELECT e.created_at,e.event_kind,e.applied_policy,e.event_number,e.action_taken FROM professional_test_integrity_events e
+              WHERE e.attempt_id=a.id ORDER BY e.created_at DESC,e.event_id DESC LIMIT 100
+            ) recent), '[]'::jsonb) AS integrity_events
      FROM professional_test_attempts a
      JOIN professional_test_versions v ON v.id = a.version_id
      JOIN professional_tests t ON t.id = v.test_id
@@ -2318,82 +2639,74 @@ const addGroupMembers = asyncRoute(async (req, res) => {
 });
 
 // Stergere definitiva a unui test si a datelor sale dependente. Doar ADMIN.
+
 const deleteTest = asyncRoute(async (req, res) => {
   const testId = integer(req.params.testId);
-  if (!testId) return fail(res, 400, "ID test invalid.");
-  if (req.user.role !== "ADMIN") return fail(res, 403, "Doar administratorul poate sterge teste.");
 
+  if (!testId) {
+    return fail(res, 400, "ID test invalid.");
+  }
+
+  if (req.user.role !== "ADMIN") {
+    return fail(res, 403, "Doar administratorul poate gestiona această operațiune.");
+  }
+
+  const result = await pool.query(
+    `SELECT id, title, archived_at
+     FROM professional_tests
+     WHERE id = $1`,
+    [testId],
+  );
+
+  if (!result.rowCount) {
+    return fail(res, 404, "Testul nu există.");
+  }
+
+  return fail(
+    res,
+    409,
+    "Ștergerea definitivă este temporar dezactivată pentru protejarea istoricului evaluărilor.",
+  );
+});
+
+// Arhivare reversibilă: nu modifică versiunile, atribuirile sau rezultatele.
+const setArchiveState = (archived) => asyncRoute(async (req, res) => {
+  const testId = integer(req.params.testId);
+  if (!testId) return fail(res, 400, "ID test invalid.");
+  if (req.user.role !== "ADMIN") return fail(res, 403, "Acces interzis.");
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const test = await client.query(
-      "SELECT id, title FROM professional_tests WHERE id=$1 FOR UPDATE",
+    const result = await client.query(
+      "SELECT id, title, archived_at FROM professional_tests WHERE id=$1 FOR UPDATE",
       [testId],
     );
-    if (!test.rowCount) {
+    const test = result.rows[0];
+    if (!test) {
       await client.query("ROLLBACK");
-      return fail(res, 404, "Testul nu exista.");
+      return fail(res, 404, "Testul nu există.");
     }
-
-    // Ștergerea definitivă este permisă administratorului inclusiv pentru
-    // testele cu istoric. Interfața existentă cere confirmarea operațiunii.
-    // Blocăm atribuirile și încercările înainte de ștergerea răspunsurilor.
-    await client.query(
-      `SELECT id FROM professional_test_assignments
-       WHERE version_id IN (SELECT id FROM professional_test_versions WHERE test_id=$1)
-       ORDER BY id FOR UPDATE`,
-      [testId],
-    );
-    await client.query(
-      `SELECT id FROM professional_test_versions WHERE test_id=$1 ORDER BY id FOR UPDATE`,
-      [testId],
-    );
-    await client.query(
-      `SELECT id FROM professional_test_attempts
-       WHERE version_id IN (SELECT id FROM professional_test_versions WHERE test_id=$1)
-       ORDER BY id FOR UPDATE`,
-      [testId],
-    );
-
-    // Ordinea respecta dependentele dintre cele noua tabele ale modulului.
-    // Grupele si membrii grupelor nu sunt sterse: pot fi folosite de alte teste.
-    await client.query(
-      `DELETE FROM professional_test_attempt_answers
-       WHERE attempt_id IN (
-         SELECT a.id FROM professional_test_attempts a
+    if (Boolean(test.archived_at) === archived) {
+      await client.query("COMMIT");
+      return res.json({ test, message: archived ? "Testul este deja arhivat." : "Testul este deja activ." });
+    }
+    if (archived) {
+      const pending = await client.query(
+        `SELECT COUNT(*)::int AS total FROM professional_test_attempts a
          JOIN professional_test_versions v ON v.id=a.version_id
-         WHERE v.test_id=$1
-       )`,
-      [testId],
+         WHERE v.test_id=$1 AND a.status='IN_PROGRESS'`, [testId],
+      );
+      if (pending.rows[0].total > 0) {
+        await client.query("ROLLBACK");
+        return fail(res, 409, "Testul are încercări nefinalizate. Finalizează-le înainte de arhivare.");
+      }
+    }
+    const updated = await client.query(
+      `UPDATE professional_tests SET archived_at=CASE WHEN $2::boolean THEN now() ELSE NULL END,
+       updated_at=now() WHERE id=$1 RETURNING id,title,archived_at`, [testId, archived],
     );
-    await client.query(
-      `DELETE FROM professional_test_attempts
-       WHERE version_id IN (SELECT id FROM professional_test_versions WHERE test_id=$1)`,
-      [testId],
-    );
-    await client.query(
-      `DELETE FROM professional_test_assignments
-       WHERE version_id IN (SELECT id FROM professional_test_versions WHERE test_id=$1)`,
-      [testId],
-    );
-    await client.query(
-      `DELETE FROM professional_test_options
-       WHERE question_id IN (
-         SELECT q.id FROM professional_test_questions q
-         JOIN professional_test_versions v ON v.id=q.version_id
-         WHERE v.test_id=$1
-       )`,
-      [testId],
-    );
-    await client.query(
-      `DELETE FROM professional_test_questions
-       WHERE version_id IN (SELECT id FROM professional_test_versions WHERE test_id=$1)`,
-      [testId],
-    );
-    await client.query("DELETE FROM professional_test_versions WHERE test_id=$1", [testId]);
-    await client.query("DELETE FROM professional_tests WHERE id=$1", [testId]);
     await client.query("COMMIT");
-    return res.json({ deleted: true, test_id: testId, title: test.rows[0].title });
+    return res.json({ test: updated.rows[0], message: archived ? "Test arhivat." : "Test restaurat." });
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
@@ -2401,6 +2714,8 @@ const deleteTest = asyncRoute(async (req, res) => {
     client.release();
   }
 });
+const archiveTest = setArchiveState(true);
+const restoreTest = setArchiveState(false);
 
 // Preferințe personale pentru interfața modulului de testare.
 // Nu modifică regulile versiunilor publicate și nu înlocuiește autorizarea serverului.
@@ -2644,11 +2959,33 @@ const dashboardStats = asyncRoute(async (req, res) => {
   });
 });
 
+// Media IDs in the participant response are restricted to questions visible in the attempt.
+async function canReadAttemptMedia(attemptId,userId,mediaId) {
+  const r=await pool.query('SELECT * FROM professional_test_attempts WHERE id=$1 AND user_id_snapshot=$2',[attemptId,userId]);
+  if(!r.rowCount)return false;
+  const a=r.rows[0];
+  let qs;
+  if(a.status==='IN_PROGRESS'){
+    if(new Date(a.expires_at).getTime()<=Date.now())return false;
+    qs=visibleQuestions(await orderedAttemptQuestions(pool,a),a.current_question_index,await navigationModeFor(pool,a));
+  }else if(['SUBMITTED','EXPIRED'].includes(a.status)){
+    qs=await attemptQuestionList(pool,a);
+  }else return false;
+  const id=mediaId.toLowerCase();
+  return qs.some(q=>(q.media_ids||[]).some(x=>String(x).toLowerCase()===id)||(q.options||[]).some(o=>String(o.media_id).toLowerCase()===id)||interactive.publicMediaRefs(q.question_type,q.interactive_config).some(x=>String(x).toLowerCase()===id));
+}
+
 module.exports = {
+  canReadAttemptMedia,
+  getIntegritySettings,
+  saveIntegritySettings,
+  processExpiredTestAttempts,
   dashboardStats,
   getPreferences,
   savePreferences,
   deleteTest,
+  archiveTest,
+  restoreTest,
   createTest,
   listTests,
   updateDraft,
@@ -2671,6 +3008,7 @@ module.exports = {
   attemptReview,
   managerResults,
   managerAttemptReview,
+  gradeManualAttempt,
   listVersionAssignments,
   createGroup,
   addGroupMember,
