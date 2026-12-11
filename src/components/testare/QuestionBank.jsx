@@ -30,6 +30,7 @@ import { toast } from "sonner";
 import api from "../../services/api";
 import "./QuestionBank.css";
 import { questionKey, bankPayload, validBankPayload } from "./questionBankUtils";
+import { MAX_IMPORT_BYTES, prepareBankImport, uploadBankImport } from "./questionBankImport";
 const endpoint = "/testare/banca";
 const blank = () => ({
   type: "single",
@@ -182,16 +183,47 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
       const { data: r } = await api.post(endpoint, { items, skipDuplicates: true });
       toast.success(`${r.added} salvate; ${r.skipped ?? 0} duplicate omise.`);
     });
-  const importFile = (file) =>
-    run(async () => {
-      if (!file) return;
-      if (file.size > 2 * 1024 * 1024) throw new Error("Fișierul depășește 2 MB.");
-      const parsed = JSON.parse(await file.text());
-      if (!Array.isArray(parsed) || !parsed.length || parsed.length > 100)
-        throw new Error("Este necesară o listă JSON cu 1–100 elemente, cu category și question.");
-      const { data: r } = await api.post(endpoint, { items: parsed, skipDuplicates: true });
-      toast.success(`${r.added} importate; ${r.skipped ?? 0} duplicate omise.`);
+  const importSource = async (source) => {
+    const plan = prepareBankImport(source);
+    const summary = [
+      `${plan.valid.length} / ${plan.total} întrebări valide local`,
+      `${plan.images.length} imagini distincte de încărcat`,
+      ...plan.errors.map(e => `Întrebarea ${e.index}: ${e.message}`),
+      "", ...plan.valid.map(i => `${i.index}. [${i.question.type}] ${i.question.text}`),
+    ].join("\n");
+    const preview = await Swal.fire({
+      title: "Verificarea importului", input: "textarea", inputValue: summary,
+      inputAttributes: { readonly: "readonly", rows: "12", "aria-label": "Rezultatul validării" },
+      showCancelButton: true, showConfirmButton: plan.valid.length > 0,
+      confirmButtonText: `Importă ${plan.valid.length} întrebări`, cancelButtonText: "Închide",
+      footer: "Întrebările invalide sunt omise. Serverul verifică referințele și duplicatele la salvare.",
     });
+    if (!preview.isConfirmed || !plan.valid.length) return;
+    const progress = toast.loading("Se pregătește importul…");
+    try {
+      const items = await uploadBankImport(plan, api, (done,total) =>
+        toast.loading(`Imagini: ${done}/${total}`, { id: progress }));
+      const { data: r } = await api.post(endpoint, { items, skipDuplicates: true });
+      setPage(1);
+      window.dispatchEvent(new Event("border:question-bank-updated"));
+      toast.success(`${r.added} importate; ${r.skipped ?? 0} duplicate omise; ${plan.errors.length} invalide.`, { id: progress });
+    } catch (e) {
+      toast.dismiss(progress);
+      throw e;
+    }
+  };
+  const importFile = (file) => run(async () => {
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) throw new Error("Fișierul depășește 20 MB.");
+    await importSource(await file.text());
+  });
+  const importPaste = () => run(async () => {
+    const result = await Swal.fire({ title: "Lipește JSON din ChatGPT", input: "textarea",
+      inputPlaceholder: "[ { ... } ]", inputAttributes: { rows: "12", "aria-label": "Cod JSON" },
+      showCancelButton: true, confirmButtonText: "Verifică", cancelButtonText: "Anulează",
+      inputValidator: value => !value?.trim() ? "Introdu codul JSON." : undefined });
+    if (result.isConfirmed) await importSource(result.value);
+  });
   const exportPage = () => {
     if(data.items.some(({question:q})=>q.mediaIds?.length||q.answers?.some(a=>a.mediaId)||q.interactiveConfig?.pairs?.some(p=>p.leftMedia||p.rightMedia))&&!window.confirm("Exportul JSON include referințe către imagini, nu fișierele binare. Acestea pot fi reutilizate numai în aceeași bibliotecă. Continui?"))return;
     const url = URL.createObjectURL(
@@ -364,6 +396,7 @@ export default function QuestionBank({ currentQuestions = [], category = "", onA
                 }}
               />
             </label>
+            <button type="button" disabled={busy} onClick={importPaste}><Copy size={16} /> Lipește JSON</button>
             <button
               type="button"
               onClick={exportPage}
